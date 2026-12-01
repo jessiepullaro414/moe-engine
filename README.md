@@ -12,7 +12,9 @@ gpt-oss's expert biases running on the CPU; keeping them on the GPU makes it
 Inkling 2 Mini runs at 19.6 tokens/s on a 4 GB laptop GPU with its looped layers'
 experts on the GPU ([details](docs/phase8-inkling-linuxpc.md)), and a second patch
 stops the expert cache counting those looped layers three times: 13.1 → 21.1 tokens/s
-with a 1.5 GB cache.
+with a 1.5 GB cache. The 15.7 GB IQ4 file runs memory-mapped on the laptop's 14 GiB of RAM
+at 14.8 tokens/s once llama-server's in-RAM prompt cache is off (it was 4.8–9.3 and
+falling with it on; [details](docs/phase9-ram-tier.md)).
 
 ## Where things are
 
@@ -25,8 +27,8 @@ with a 1.5 GB cache.
 | `tools/` | `moe-trace` (expert tracer), `cost-bench` (PCIe and expert compute timing) and the WSL scripts that build and run them |
 | `benchmarks/` | the coding prompt set and its builder |
 | `analysis/` | Python that checks and analyses traces |
-| `docs/` | plan, [baseline](docs/baseline.md), [Phase 3 traces](docs/phase3-traces.md), [Phase 4 simulation](docs/phase4-simulation.md), [Phase 5: upstream's MoE cache](docs/phase5-upstream-cache.md), [Phase 6: calibration and prefetch](docs/phase6-prefetch.md), [engine changes: bias patch and GPU lookup](docs/phase7-engine-patches.md), [draft upstream PR](docs/upstream-pr-moe-cache-bias.md), [Inkling 2 Mini on the Linux PC](docs/phase8-inkling-linuxpc.md) |
-| `tools/linuxpc/` | scripts copied to and run on the target laptop (`~/moe-bench`): server runs, the bench client, VRAM probe, GGUF expert sizes |
+| `docs/` | plan, [baseline](docs/baseline.md), [Phase 3 traces](docs/phase3-traces.md), [Phase 4 simulation](docs/phase4-simulation.md), [Phase 5: upstream's MoE cache](docs/phase5-upstream-cache.md), [Phase 6: calibration and prefetch](docs/phase6-prefetch.md), [engine changes: bias patch and GPU lookup](docs/phase7-engine-patches.md), [draft upstream PR](docs/upstream-pr-moe-cache-bias.md), [Inkling 2 Mini on the Linux PC](docs/phase8-inkling-linuxpc.md), [Phase 9: RAM tier](docs/phase9-ram-tier.md) |
+| `tools/linuxpc/` | scripts copied to and run on the target laptop (`~/moe-bench`): server runs, the bench client, VRAM probe, GGUF expert sizes, `moe-pin` (locks hot experts in RAM) and its profile |
 | `patches/` | `git format-patch` exports of the llama.cpp branches: expert biases on the device, looped layers sharing cache slots (both worth offering upstream), and the experimental GPU-side lookup |
 
 The engine lives on WSL's own Linux disk because builds over `/mnt/c` are slow.
@@ -35,7 +37,7 @@ The engine lives on WSL's own Linux disk because builds over `/mnt/c` are slow.
 
 - **Dev laptop:** RTX 3070 Ti Laptop GPU, 8 GB VRAM, Windows driver 610.62;
   32 GB RAM, of which WSL2 gets 24 GB plus 32 GB swap (`%UserProfile%\.wslconfig`).
-- **Target laptop:** Dell Precision 7560, RTX A2000 Laptop GPU (4 GB), i7-11850H,
+- **Target laptop:** RTX A2000 Laptop GPU (4 GB), i7-11850H,
   14 GiB RAM, Pop!_OS 26.04 (see [phase8](docs/phase8-inkling-linuxpc.md)).
 
 ## Baseline engine

@@ -1,6 +1,6 @@
 # Inkling 2 Mini on the Linux PC
 
-2026-11-30. The target machine: Dell Precision 7560, RTX A2000 Laptop (4 GB, 3.7 GB
+2026-11-30. The target machine: a laptop with an RTX A2000 Laptop GPU (4 GB, 3.7 GB
 usable), i7-11850H, 14 GiB of RAM, Micron 2300 NVMe, Pop!_OS 26.04. llama.cpp is the
 server that Ollama 0.40.18 ships (`~/.local/lib/ollama/llama-server`, CUDA 13 backend in
 `cuda_v13/`), so nothing was compiled.
@@ -42,6 +42,9 @@ tokens each, greedy, through `/v1/chat/completions`.
 | **Q2, looped layers 6, 8, 12, 13, 14 on the GPU** | **19.6 t/s** | **~71 t/s** | ~0 | 9.9 GiB | 3.5 GB |
 | IQ4, all experts on the CPU, memory-mapped | 4.8 t/s (13.0 → 2.5) | 3–18 t/s | 94 GB | 13.1 GiB | 2.3 GB |
 | IQ4, looped layers 6, 7 on the GPU, memory-mapped | 9.3 t/s (15.0 → 4.7) | 7–35 t/s | 37 GB | 13.1 GiB | 3.4 GB |
+
+The IQ4 rows ran with llama-server's in-RAM prompt cache on (its default); with it off, IQ4
+runs at 13.4 and 14.8 t/s, flat: see [Phase 9](phase9-ram-tier.md).
 
 Best today:
 
