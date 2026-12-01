@@ -1,0 +1,23 @@
+# Inkling 2 Mini UD-IQ4_XS served by our llama.cpp build (tools/linuxpc/build-native.sh) on the
+# target laptop, OpenAI-compatible API on port 8080. Settings from docs/phase9-ram-tier.md:
+# memory-mapped experts, prompt cache and checkpoints off so all free RAM holds experts,
+# looped layers 6-8 on the 4 GB GPU.
+#   sudo cp llama-inkling.service /etc/systemd/system/ && sudo systemctl daemon-reload
+#   sudo systemctl enable --now llama-inkling
+[Unit]
+Description=llama.cpp server: Inkling 2 Mini IQ4_XS
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=base
+ExecStart=/home/base/src/llama.cpp/build/bin/llama-server \
+  -m /home/base/models/inkling-2-mini/Inkling-2-Mini-UD-IQ4_XS.gguf --alias inkling-2-mini \
+  --host 0.0.0.0 --port 8080 -ngl 99 -fa on -c 8192 -np 1 -ub 256 --no-op-offload \
+  --cache-ram 0 -ctxcp 0 \
+  -ot blk\\.(6|7|8)\\.ffn_(gate_up|down)_exps\\.(weight|scale)=CUDA0 -cmoe
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

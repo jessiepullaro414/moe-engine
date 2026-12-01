@@ -8,7 +8,12 @@ B=~/moe-bench; mkdir -p $B
 # SERVER=ollama (default): the llama-server Ollama ships; ggml finds its CUDA backend (libggml-cuda.so) in the
 # current directory, so it runs from Ollama's CUDA 13 folder.
 # SERVER=ours: our llama.cpp build in ~/moe-engine/llama (CUDA backend linked in), with Ollama's CUDA 13 runtime.
-if [ "${SERVER:-ollama}" = ours ]; then
+# SERVER=native: built on the laptop itself (build-native.sh).
+if [ "${SERVER:-ollama}" = native ]; then
+  # SERVER=native: built on this laptop by build-native.sh (its own CPU and GPU, CUDA 12.4)
+  cd ~/src/llama.cpp/build/bin
+  srv=./llama-server
+elif [ "${SERVER:-ollama}" = ours ]; then
   export LD_LIBRARY_PATH=~/moe-engine/llama:~/.local/lib/ollama/cuda_v13
   cd ~/moe-engine/llama
   srv=./llama-server

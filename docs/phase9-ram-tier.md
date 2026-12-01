@@ -103,3 +103,34 @@ cd ~/.local/lib/ollama/cuda_v13 && LD_LIBRARY_PATH=~/.local/lib/ollama:~/.local/
 ```
 
 Not measured: multi-turn conversations, contexts beyond 8,192, output quality of Q2 vs IQ4.
+
+## Our own build, and the server that runs all the time
+
+Same flags, same setup, three builds (IQ4, prompt cache off, page cache dropped first):
+
+| Build | Looped layers on the GPU | Generation | Peak VRAM |
+|---|---|---:|---:|
+| Ollama 0.40.18's llama-server | 6, 7 | 14.8 t/s | 3,433 MiB |
+| Ours, portable (`tools/build-dist.sh` in WSL, CUDA 13.3, every CPU variant) | 6, 7 | 16.1 t/s | 2,937 MiB |
+| Ours, portable | 6, 7, 8 | 16.6 t/s | 3,483 MiB |
+| Ours, native (`tools/linuxpc/build-native.sh` on the laptop, CUDA 12.4, Tiger Lake) | 6, 7 | 15.8 t/s | 2,939 MiB |
+| **Ours, native** | **6, 7, 8** | **16.7 t/s** | 3,485 MiB |
+
+- Our llama.cpp (b12865 with the two patches) beats the server Ollama ships by 9–12% on the
+  same flags and needs ~500 MiB less VRAM, which is room for a third looped layer (IQ4's are
+  ~550 MiB). A fourth doesn't fit.
+- Building on the laptop for its own CPU and GPU gains nothing over the portable build: the
+  portable one already picks an AVX-512 CPU variant at run time. The native build is kept because
+  it can be patched and rebuilt on the laptop in 7 minutes (8 jobs; `ccache` makes rebuilds
+  faster). The toolchain is the distro's: `nvidia-cuda-toolkit` 12.4 with `g++-13` as the CUDA
+  host compiler (the system gcc is 15), `cmake`, `ninja-build`, `ccache`; it left the 595 driver
+  alone.
+
+The laptop now serves IQ4 all the time: [`tools/linuxpc/llama-inkling.service`](../tools/linuxpc/llama-inkling.service)
+(systemd, as user `base`, enabled at boot), OpenAI-compatible API on port 8080 of the home
+network, model name `inkling-2-mini`. A coding request from the dev laptop: 16.8 t/s. Inkling
+thinks first, so `max_tokens` needs room for its reasoning (~300 tokens on a short task) as well
+as the answer.
+
+Ollama keeps running beside it on port 11434. If it loads a model onto the GPU while this
+server holds 3.4 GB of it, one of them will run short of VRAM.
