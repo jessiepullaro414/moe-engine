@@ -1,0 +1,4 @@
+# Read-ahead for the device-mapper volumes (LUKS cryptdata, LVM data-root) the models live on.
+# Cold reads of the model through dm-crypt: 1.07 GB/s at the default 128 KB, 2.78 GB/s at 2 MB
+# (docs/phase10-prompt-reading.md). Install: sudo cp 61-moe-readahead.rules /etc/udev/rules.d/
+ACTION=="add|change", SUBSYSTEM=="block", KERNEL=="dm-[0-9]*", ATTR{queue/read_ahead_kb}="2048"

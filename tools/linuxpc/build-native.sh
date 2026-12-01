@@ -1,7 +1,7 @@
 #!/bin/bash
 # Builds llama.cpp on the target laptop itself, for its own CPU (Tiger Lake, AVX-512) and GPU
-# (RTX A2000, sm_86), with our two patches (expert biases on the device, looped layers sharing
-# cache slots). Toolchain from the distro: nvidia-cuda-toolkit (12.4, host compiler g++-13),
+# (RTX A2000, sm_86), with our three patches (expert biases on the device, looped layers sharing
+# cache slots, a fresh GPU copy of a reused offloaded weight in each split). Toolchain from the distro: nvidia-cuda-toolkit (12.4, host compiler g++-13),
 # cmake, ninja-build, ccache.
 #   bash build-native.sh            -> ~/src/llama.cpp/build/bin/llama-server
 set -euo pipefail
@@ -14,7 +14,8 @@ if [ ! -d llama.cpp ]; then
   cd llama.cpp
   git -c user.name=build -c user.email=build@localhost am -q \
     ../moe-engine/patches/0001-moe-cache-keep-the-expert-biases-of-cached-layers-on.patch \
-    ../moe-engine/patches/0001-moe-cache-share-the-slots-of-looped-layers-that-run-.patch
+    ../moe-engine/patches/0001-moe-cache-share-the-slots-of-looped-layers-that-run-.patch \
+    ../moe-engine/patches/0001-ggml-backend-give-each-split-its-own-copy-of-an-offl.patch
 else
   cd llama.cpp
 fi
