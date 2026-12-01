@@ -126,7 +126,8 @@ Same flags, same setup, three builds (IQ4, prompt cache off, page cache dropped 
   host compiler (the system gcc is 15), `cmake`, `ninja-build`, `ccache`; it left the 595 driver
   alone.
 
-The laptop now serves IQ4 all the time: [`tools/linuxpc/llama-inkling.service`](../tools/linuxpc/llama-inkling.service)
+(Since [phase 10](phase10-prompt-reading.md) the service reads prompts on the GPU and keeps looped layers
+6, 7 there instead.) The laptop now serves IQ4 all the time: [`tools/linuxpc/llama-inkling.service`](../tools/linuxpc/llama-inkling.service)
 (systemd, as user `base`, enabled at boot), OpenAI-compatible API on port 8080 of the home
 network, model name `inkling-2-mini`. A coding request from the dev laptop: 16.8 t/s. Inkling
 thinks first, so `max_tokens` needs room for its reasoning (~300 tokens on a short task) as well
