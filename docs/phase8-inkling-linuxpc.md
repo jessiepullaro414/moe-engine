@@ -108,7 +108,21 @@ On the dev laptop (RTX 3070 Ti, same flags as the target: `-cmoe -lm none
 - `test-llama-archs` now also runs `inkling2_loop` with host experts and the MoE cache:
   OK (2.4e-08). One unrelated run failed `clover_moe` on the plain GPU config
   (1.48e-4); it passed 5 of 5 reruns, as the test picks a random seed each run.
-- On the target laptop the fixed cache starts correctly (7,523 MiB, 24 layers shared),
-  but my first build died with "Illegal instruction": it was compiled for the dev
-  laptop's Alder Lake CPU. `tools/build-dist.sh` builds every CPU variant and picks one
-  at run time, as Ollama does.
+- On the target laptop my first build died with "Illegal instruction": it was compiled
+  for the dev laptop's Alder Lake CPU. `tools/build-dist.sh` builds every CPU variant and
+  picks one at run time, as Ollama does; that build runs there with Ollama's CUDA 13
+  runtime (`~/moe-engine/llama`, `SERVER=ours` in `run-inkling.sh`).
+
+On the target laptop (`tools/linuxpc/bench-loopfix.sh`):
+
+| Setup | Generation | Hit rate | Uploaded | NVMe read |
+|---|---:|---:|---:|---:|
+| Q2, 1.5 GB cache, before the fix (Ollama's build) | 10.1 t/s | | | ~0 |
+| **Q2, 1.5 GB cache, with the fix** | **17.1 t/s** | 77.8% | 717 GB | ~0 |
+| Q2, 5 looped layers on the GPU (no cache) | 19.6 t/s | | | ~0 |
+| IQ4 memory-mapped, 1.1 GB cache, with the fix | 3.7 t/s (5.9 → 2.0) | 54.1% | 2.7 TB | 102 GB |
+
+So on the 4 GB laptop the fixed cache is now level with the layer split (17.5) but
+still behind placing the looped layers statically (19.6): 1.5 GB holds only ~3 tokens'
+worth of experts. With IQ4 streamed from the NVMe, cache uploads from pageable,
+thrashing memory make things worse, not better.
