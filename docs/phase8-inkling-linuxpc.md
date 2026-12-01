@@ -74,5 +74,41 @@ cd ~/.local/lib/ollama/cuda_v13 && LD_LIBRARY_PATH=~/.local/lib/ollama:~/.local/
    engine work left. **With the 32 GB RAM upgrade, IQ4 fits whole** and should run near
    its early 14–15 t/s throughout (estimate, from the non-thrashing prompts).
 
-Not measured: output quality of Q2 vs IQ4, the expert cache with the loop double
-count fixed, longer contexts, power and thermals.
+Not measured: output quality of Q2 vs IQ4, longer contexts, power and thermals.
+
+## The looped-layer fix (llama.cpp branch `moe-cache-loop`, commit `77a4b0a0e`)
+
+`inkling2_loop` expands Inkling's 24 stored layers into 48 cache slots: layers 24–47
+are copies of the looped layers 6–17 and hold the same tensor pointers
+(`post_arch_tensors` in `src/models/inkling2-loop.cpp`). The MoE cache treated each as
+its own layer.
+
+The fix (`patches/0001-moe-cache-share-the-slots-of-looped-layers-that-run-.patch`, on
+top of the bias patch): a layer whose experts are the same tensors as an earlier
+layer's, on the same device, now uses that layer's slots, slot map and LRU keys. It
+keeps its own slot-map tensor, so the scheduler still copies one, and the cache still
+plans, for every lookup. The layer clock advances once per token, not once per pass,
+so looped experts don't look 3× older when victims are chosen.
+
+On the dev laptop (RTX 3070 Ti, same flags as the target: `-cmoe -lm none
+--moe-cache-mib 1536 -ub 256 --no-op-offload`, 7 coding prompts × 512 tokens,
+`tools/test-loop-fix.sh`):
+
+| | No cache | Cache before | Cache with fix |
+|---|---:|---:|---:|
+| Generation | 9.0 t/s | 13.1 t/s | **21.1 t/s** |
+| Host experts the cache counts | | 15,582 MiB | 7,523 MiB |
+| Slots per layer | | ~10% | ~20% |
+| Hit rate | | 54.6% | 78.5% |
+| Uploaded | | 1.53 TB | 0.71 TB |
+
+- Greedy output identical before and after the fix on all 7 prompts. Both differ from
+  the no-cache run after 63–563 characters: there the experts run on the CPU, which
+  rounds differently.
+- `test-llama-archs` now also runs `inkling2_loop` with host experts and the MoE cache:
+  OK (2.4e-08). One unrelated run failed `clover_moe` on the plain GPU config
+  (1.48e-4); it passed 5 of 5 reruns, as the test picks a random seed each run.
+- On the target laptop the fixed cache starts correctly (7,523 MiB, 24 layers shared),
+  but my first build died with "Illegal instruction": it was compiled for the dev
+  laptop's Alder Lake CPU. `tools/build-dist.sh` builds every CPU variant and picks one
+  at run time, as Ollama does.

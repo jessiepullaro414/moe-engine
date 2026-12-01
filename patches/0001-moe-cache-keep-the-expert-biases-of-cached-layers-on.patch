@@ -1,5 +1,5 @@
 From bc91bfa877e64d9ab6288e9f4ad58e32176b8f89 Mon Sep 17 00:00:00 2001
-From: Jessie Pullaro <noreply@jessiescars.com>
+From: jessie pullaro <jessiepullaro414@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 18:05:19 -0500
 Subject: [PATCH] moe-cache : keep the expert biases of cached layers on the
  device

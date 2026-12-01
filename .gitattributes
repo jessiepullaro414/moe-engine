@@ -1,0 +1,4 @@
+# Keep Unix line endings in every checkout: the scripts run in WSL and on Linux,
+# where a Windows line ending breaks them.
+* text=auto eol=lf
+*.png binary

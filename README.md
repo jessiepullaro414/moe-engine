@@ -10,7 +10,9 @@ of the findings so far is at [jessiescars.com/research](https://jessiescars.com/
 gpt-oss's expert biases running on the CPU; keeping them on the GPU makes it
 24-45% faster ([patch](patches/), [details](docs/phase7-engine-patches.md)).
 Inkling 2 Mini runs at 19.6 tokens/s on a 4 GB laptop GPU with its looped layers'
-experts on the GPU ([details](docs/phase8-inkling-linuxpc.md)).
+experts on the GPU ([details](docs/phase8-inkling-linuxpc.md)), and a second patch
+stops the expert cache counting those looped layers three times: 13.1 → 21.1 tokens/s
+with a 1.5 GB cache.
 
 ## Where things are
 
@@ -25,7 +27,7 @@ experts on the GPU ([details](docs/phase8-inkling-linuxpc.md)).
 | `analysis/` | Python that checks and analyses traces |
 | `docs/` | plan, [baseline](docs/baseline.md), [Phase 3 traces](docs/phase3-traces.md), [Phase 4 simulation](docs/phase4-simulation.md), [Phase 5: upstream's MoE cache](docs/phase5-upstream-cache.md), [Phase 6: calibration and prefetch](docs/phase6-prefetch.md), [engine changes: bias patch and GPU lookup](docs/phase7-engine-patches.md), [draft upstream PR](docs/upstream-pr-moe-cache-bias.md), [Inkling 2 Mini on the Linux PC](docs/phase8-inkling-linuxpc.md) |
 | `tools/linuxpc/` | scripts copied to and run on the target laptop (`~/moe-bench`): server runs, the bench client, VRAM probe, GGUF expert sizes |
-| `patches/` | `git format-patch` exports of the two llama.cpp branches |
+| `patches/` | `git format-patch` exports of the llama.cpp branches: expert biases on the device, looped layers sharing cache slots (both worth offering upstream), and the experimental GPU-side lookup |
 
 The engine lives on WSL's own Linux disk because builds over `/mnt/c` are slow.
 

@@ -1,0 +1,258 @@
+From 77a4b0a0e4dc360680c3298f04bd4f049e13562c Mon Sep 17 00:00:00 2001
+From: jessie pullaro <jessiepullaro414@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 21:14:05 -0500
+Subject: [PATCH] moe-cache : share the slots of looped layers that run the
+ same experts
+
+inkling2_loop runs its core layers several times per token: the extra passes are cache
+slots (layers 24-47 for Inkling 2 Mini) whose tensors are copies of the physical layers'.
+The MoE cache treated every pass as its own layer, so it counted the same host experts
+once per pass (15.6 GB for 7.35 GB of experts in Inkling-2-Mini UD-Q2_K_XL), sized its
+budget for that, and could cache and upload the same expert once per pass.
+
+A layer whose experts are the same tensors (on the same device) as an earlier layer's now
+uses that layer's slots, slot map and LRU keys. It keeps its own slot map tensor, so the
+scheduler still copies a slot map, and the copy callback still plans, for each lookup.
+The layer clock advances once per token, not once per pass, so ages still compare across
+layers when choosing victims.
+
+Inkling-2-Mini UD-Q2_K_XL, RTX 3070 Ti Laptop, -cmoe -lm none --moe-cache-mib 1536,
+-ub 256 --no-op-offload, 7 coding prompts x 512 generated tokens:
+
+|                    | before   | after    |
+|--------------------|---------:|---------:|
+| host experts       | 15582 MiB|  7523 MiB|
+| slots per layer    |     ~10% |     ~20% |
+| hit rate           |   54.6 % |   78.5 % |
+| uploaded           | 1.53 TB  | 0.71 TB  |
+| generation         | 13.1 t/s | 21.1 t/s |
+
+Greedy outputs identical before and after on all prompts. test-llama-archs now also runs
+inkling2_loop with host experts and the MoE cache.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/llama-moe-cache.cpp    | 96 ++++++++++++++++++++++++++++++--------
+ tests/test-llama-archs.cpp |  2 +
+ 2 files changed, 79 insertions(+), 19 deletions(-)
+
+diff --git a/src/llama-moe-cache.cpp b/src/llama-moe-cache.cpp
+index 9509237ce..906426966 100644
+--- a/src/llama-moe-cache.cpp
++++ b/src/llama-moe-cache.cpp
+@@ -403,6 +403,9 @@ struct llama_moe_cache::impl {
+     std::vector<layer> layers;
+     std::unordered_map<const ggml_tensor *, binding> bindings; // host experts -> cached experts
+     std::unordered_map<const ggml_tensor *, ggml_tensor *> biases; // host expert biases of cached layers -> device copies
++    // [n_layer] the layer whose experts, slots and LRU keys layer il uses: il, or an earlier layer with the same expert
++    // tensors (the passes of a looped layer); a layer that shares still has its own slot map tensor, copied once per lookup
++    std::vector<int32_t> phys;
+     std::unordered_map<const ggml_tensor *, std::pair<int32_t, bool>> layer_of; // slot map -> layer, and if the graph that looks it up has a CPU part
+ 
+     std::vector<int32_t> ids;
+@@ -445,12 +448,25 @@ struct llama_moe_cache::impl {
+         }
+ 
+         // only cache layers that keep all of their experts in host memory, on the device the layer is assigned to
++        phys.resize(model.layers.size());
++        std::vector<std::pair<int32_t, std::vector<ggml_tensor *>>> seen; // cached layer, its experts
+         for (size_t il = 0; il < model.layers.size(); ++il) {
++            phys[il] = (int32_t) il;
+             std::vector<llama_moe_cache_scales> scales;
+             auto experts = llama_moe_cache_layer_experts(model.layers[il], &model.w_scales, &scales);
+             if (experts.empty() || !std::all_of(experts.begin(), experts.end(), llama_moe_cache_is_host_weight)) {
+                 continue;
+             }
++            // a looped layer (e.g. inkling2_loop) runs the expert tensors of an earlier layer again: its lookups share that
++            // layer's slots and LRU keys, else each pass would cache and upload its own copy of the same experts
++            const auto it_seen = std::find_if(seen.begin(), seen.end(), [&](const auto & s) {
++                return s.second == experts && model.dev_layer(s.first) == model.dev_layer(il);
++            });
++            if (it_seen != seen.end()) {
++                phys[il] = it_seen->first;
++                continue;
++            }
++            seen.emplace_back((int32_t) il, experts);
+             std::vector<std::array<int64_t, LLAMA_MOE_CACHE_SCALE_COUNT>> scale_rows(experts.size(), { 0, 0 });
+             size_t n_scalar = 0;
+             for (size_t ip = 0; ip < experts.size(); ++ip) {
+@@ -578,8 +594,14 @@ struct llama_moe_cache::impl {
+             for (const auto & rows : g.scale_rows) {
+                 n_scales += std::count_if(rows.begin(), rows.end(), [](int64_t r) { return r > 0; });
+             }
++            // the layers that share this group's layers get their own slot maps and CPU maps too
++            const size_t n_shared = std::count_if(phys.begin(), phys.end(), [&, il = int32_t(0)](int32_t p) mutable {
++                const bool res = p != il && std::find(g.layers.begin(), g.layers.end(), p) != g.layers.end();
++                il++;
++                return res;
++            });
+             n_tensors[g.id] += (g.ref.size() + n_scales)*(1 + g.layers.size()) + g.n_scalar + g.biases.size();
+-            n_tensors_host  += g.layers.size()*(n_zero > 0 ? 3 : 1); // slot maps and CPU map
++            n_tensors_host  += (g.layers.size() + n_shared)*(n_zero > 0 ? 3 : 1); // slot maps and CPU map
+         }
+         if (n_tensors_host == 0) {
+             throw std::runtime_error("MoE cache is too small to hold the experts of one token");
+@@ -636,6 +658,22 @@ struct llama_moe_cache::impl {
+                 }
+                 g.scale_banks.push_back(scale_banks);
+             }
++            // the slot map of layer il and, with misses on the CPU, its CPU slot map and CPU map, in host memory
++            auto make_maps = [&](const group & g, layer & l, int32_t il) {
++                l.slot_map = ggml_new_tensor_2d(ctx_host.get(), GGML_TYPE_I32, 1, g.ref[0]->ne[2]);
++                ggml_format_name(l.slot_map, "moe_cache.slot_map-%d", il);
++                layer_of[l.slot_map] = { il, false };
++                buf_host_size += GGML_PAD(ggml_nbytes(l.slot_map), alignment_host);
++                if (n_zero > 0) {
++                    l.slot_map_cpu = ggml_new_tensor_2d(ctx_host.get(), GGML_TYPE_I32, 1, g.ref[0]->ne[2]);
++                    ggml_format_name(l.slot_map_cpu, "moe_cache.slot_map_cpu-%d", il);
++                    layer_of[l.slot_map_cpu] = { il, true };
++                    buf_host_size += GGML_PAD(ggml_nbytes(l.slot_map_cpu), alignment_host);
++                    l.cpu_map = ggml_new_tensor_2d(ctx_host.get(), GGML_TYPE_I32, 1, g.ref[0]->ne[2]);
++                    ggml_format_name(l.cpu_map, "moe_cache.cpu_map-%d", il);
++                    buf_host_size += GGML_PAD(ggml_nbytes(l.cpu_map), alignment_host);
++                }
++            };
+             for (int32_t il : g.layers) {
+                 layer & l = layers[il];
+                 l.ig      = (int32_t) ig;
+@@ -669,19 +707,19 @@ struct llama_moe_cache::impl {
+                     }
+                     bindings[l.experts[ip]] = { il, (int32_t) ip, cached, bound };
+                 }
+-                l.slot_map = ggml_new_tensor_2d(ctx_host.get(), GGML_TYPE_I32, 1, g.ref[0]->ne[2]);
+-                ggml_format_name(l.slot_map, "moe_cache.slot_map-%d", il);
+-                layer_of[l.slot_map] = { il, false };
+-                buf_host_size += GGML_PAD(ggml_nbytes(l.slot_map), alignment_host);
+-                if (n_zero > 0) {
+-                    l.slot_map_cpu = ggml_new_tensor_2d(ctx_host.get(), GGML_TYPE_I32, 1, g.ref[0]->ne[2]);
+-                    ggml_format_name(l.slot_map_cpu, "moe_cache.slot_map_cpu-%d", il);
+-                    layer_of[l.slot_map_cpu] = { il, true };
+-                    buf_host_size += GGML_PAD(ggml_nbytes(l.slot_map_cpu), alignment_host);
+-                    l.cpu_map = ggml_new_tensor_2d(ctx_host.get(), GGML_TYPE_I32, 1, g.ref[0]->ne[2]);
+-                    ggml_format_name(l.cpu_map, "moe_cache.cpu_map-%d", il);
+-                    buf_host_size += GGML_PAD(ggml_nbytes(l.cpu_map), alignment_host);
++                make_maps(g, l, il);
++            }
++            // the layers that share one of this group's layers: its experts and slots, their own slot map tensors,
++            // so that the scheduler copies (and the copy callback plans) a slot map for each lookup
++            for (size_t il = 0; il < phys.size(); ++il) {
++                const int32_t p = phys[il];
++                if (p == (int32_t) il || layers[p].ig != (int32_t) ig) {
++                    continue;
+                 }
++                layer & l = layers[il];
++                l.ig      = (int32_t) ig;
++                l.experts = layers[p].experts;
++                make_maps(g, l, (int32_t) il);
+             }
+             devices[g.id].buf_size += alloc_size(g, g.n_slots);
+         }
+@@ -734,6 +772,14 @@ struct llama_moe_cache::impl {
+                     }
+                 }
+             }
++            // a layer that shares another's slots plans and uploads that layer's slot map (see copy)
++            for (size_t il = 0; il < phys.size(); ++il) {
++                const int32_t p = phys[il];
++                if (p != (int32_t) il && layers[il].slot_map != nullptr) {
++                    std::fill((int32_t *) layers[il].slot_map->data, (int32_t *) layers[il].slot_map->data + layers[il].slot_map->ne[1], groups[layers[p].ig].lru.empty);
++                    groups[layers[p].ig].lru.slot_map[il] = groups[layers[p].ig].lru.slot_map[p];
++                }
++            }
+         }
+ 
+         // as weights, the ops that read the banks run on the device and the slot maps are copied with the copy callback
+@@ -759,6 +805,10 @@ struct llama_moe_cache::impl {
+                 }
+             }
+         }
++        const size_t n_shared = std::count_if(phys.begin(), phys.end(), [il = int32_t(0)](int32_t p) mutable { return p != il++; });
++        if (n_shared > 0) {
++            LLAMA_LOG_INFO("%s: %zu layers share the slots of an earlier layer with the same experts (looped layers)\n", __func__, n_shared);
++        }
+     }
+ 
+     // the device that caches layer il
+@@ -908,6 +958,9 @@ struct llama_moe_cache::impl {
+         const bool    has_cpu = it->second.second;
+         layer & l = layers[il];
+         group & g = groups[l.ig];
++        // a pass of a looped layer plans the slots of the layer whose experts it runs (see phys)
++        const int32_t pl = phys[il];
++        const layer & lp = layers[pl];
+ 
+         GGML_ASSERT(backend == devices[g.id].backend);
+ 
+@@ -944,7 +997,7 @@ struct llama_moe_cache::impl {
+         ggml_backend_synchronize(backend);
+ 
+         if (trace != nullptr) {
+-            write_trace(il, n_used);
++            write_trace(pl, n_used);
+         }
+ 
+         // part of the misses is computed on the CPU once the cache is full, the carry keeps the share right on average
+@@ -955,9 +1008,13 @@ struct llama_moe_cache::impl {
+             return (size_t) (acc >> 16);
+         };
+         size_t n_hit = 0;
+-        if (!g.lru.plan(il, ids.data(), ids.size(), n_tokens, n_used, n_zero, n_cpu, fills, cpu, n_hit)) {
++        if (!g.lru.plan(pl, ids.data(), ids.size(), n_tokens, n_used, n_zero, n_cpu, fills, cpu, n_hit)) {
+             GGML_ABORT("the MoE cache is too small for the experts selected in layer %d", il);
+         }
++        if (pl != il) {
++            // the layer clock counts tokens, not passes: ages compare across layers when choosing victims
++            g.lru.clock[pl] -= n_tokens;
++        }
+         if (has_cpu) {
+             int32_t * cpu_map = (int32_t *) l.cpu_map->data;
+             for (int32_t e : l.cpu_experts) {
+@@ -972,8 +1029,8 @@ struct llama_moe_cache::impl {
+ 
+         // upload the missing experts, consecutive experts going to consecutive slots are uploaded together
+         size_t bytes = 0;
+-        for (size_t ip = 0; ip < l.experts.size(); ++ip) {
+-            const ggml_tensor * w    = l.experts[ip];
++        for (size_t ip = 0; ip < lp.experts.size(); ++ip) {
++            const ggml_tensor * w    = lp.experts[ip];
+             ggml_tensor       * bank = g.banks[ip];
+             const size_t expert_size = w->nb[2];
+             for (size_t i = 0; i < fills.size();) {
+@@ -987,7 +1044,7 @@ struct llama_moe_cache::impl {
+                     if (ggml_tensor * scale_bank = g.scale_banks[ip][k]) {
+                         const int64_t rows = g.scale_rows[ip][k];
+                         const size_t scale_size = rows*sizeof(float);
+-                        ggml_backend_tensor_set_async(backend, scale_bank, l.scales[ip][k].data() + fills[i].expert*rows, fills[i].slot*scale_size, n*scale_size);
++                        ggml_backend_tensor_set_async(backend, scale_bank, lp.scales[ip][k].data() + fills[i].expert*rows, fills[i].slot*scale_size, n*scale_size);
+                         bytes += n*scale_size;
+                     }
+                 }
+@@ -1002,7 +1059,8 @@ struct llama_moe_cache::impl {
+         st.bytes  += bytes;
+ 
+         // the next copy synchronizes the backend before it changes the slot map again
+-        ggml_backend_tensor_set_async(backend, dst, l.slot_map->data, 0, ggml_nbytes(l.slot_map));
++        // a pass of a looped layer uploads the slot map it planned, the shared one of its layer
++        ggml_backend_tensor_set_async(backend, dst, g.lru.slot_map[pl], 0, ggml_nbytes(l.slot_map));
+ 
+         return true;
+     }
+diff --git a/tests/test-llama-archs.cpp b/tests/test-llama-archs.cpp
+index dc4eeaba4..c4984616a 100644
+--- a/tests/test-llama-archs.cpp
++++ b/tests/test-llama-archs.cpp
+@@ -199,9 +199,11 @@ static std::vector<llama_token> get_tokens(const uint32_t n_tokens, const uint32
+ }
+ 
+ // MoE archs that are also tested with the experts in host memory
++// INKLING2_LOOP: its looped passes share their expert tensors, and so their MoE cache slots
+ static bool host_experts_test(const llm_arch arch) {
+     switch (arch) {
+         case LLM_ARCH_DEEPSEEK2:
++        case LLM_ARCH_INKLING2_LOOP:
+             return true;
+         default:
+             return false;
+-- 
+2.43.0
+

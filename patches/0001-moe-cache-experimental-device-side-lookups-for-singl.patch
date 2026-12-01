@@ -1,5 +1,5 @@
 From 29a00a8cf821db0d5f5fa883b147b2c3334b8f55 Mon Sep 17 00:00:00 2001
-From: Jessie Pullaro <noreply@jessiescars.com>
+From: jessie pullaro <jessiepullaro414@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 17:47:32 -0500
 Subject: [PATCH] moe-cache : experimental device-side lookups for single
  tokens (LLAMA_MOE_CACHE_GPU=1)
