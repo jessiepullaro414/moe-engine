@@ -1,0 +1,67 @@
+# MoE engine
+
+An adaptive expert cache for mixture-of-experts models, so a PC can run models
+bigger than its VRAM and RAM. The plan is in [docs/plan.md](docs/plan.md).
+
+Built on [llama.cpp](https://github.com/ggml-org/llama.cpp) (MIT). The write-up
+of the findings so far is at [jessiescars.com/research](https://jessiescars.com/research).
+
+**Headline results:** llama.cpp's expert cache was losing most of its time to
+gpt-oss's expert biases running on the CPU; keeping them on the GPU makes it
+24-45% faster ([patch](patches/), [details](docs/phase7-engine-patches.md)).
+Inkling 2 Mini runs at 19.6 tokens/s on a 4 GB laptop GPU with its looped layers'
+experts on the GPU ([details](docs/phase8-inkling-linuxpc.md)).
+
+## Where things are
+
+| What | Where |
+|---|---|
+| Plan, notes, results | this repo |
+| llama.cpp source and builds | WSL `Ubuntu-24.04`, `/root/moe-engine/engine` (Windows: `\\wsl$\Ubuntu-24.04\root\moe-engine\engine`) |
+| Model files | WSL `/root/moe-engine/models` |
+| Our tools' build, traces | WSL `/root/moe-engine/build-tools`, `/root/moe-engine/traces/<run>` |
+| `tools/` | `moe-trace` (expert tracer), `cost-bench` (PCIe and expert compute timing) and the WSL scripts that build and run them |
+| `benchmarks/` | the coding prompt set and its builder |
+| `analysis/` | Python that checks and analyses traces |
+| `docs/` | plan, [baseline](docs/baseline.md), [Phase 3 traces](docs/phase3-traces.md), [Phase 4 simulation](docs/phase4-simulation.md), [Phase 5: upstream's MoE cache](docs/phase5-upstream-cache.md), [Phase 6: calibration and prefetch](docs/phase6-prefetch.md), [engine changes: bias patch and GPU lookup](docs/phase7-engine-patches.md), [draft upstream PR](docs/upstream-pr-moe-cache-bias.md), [Inkling 2 Mini on the Linux PC](docs/phase8-inkling-linuxpc.md) |
+| `tools/linuxpc/` | scripts copied to and run on the target laptop (`~/moe-bench`): server runs, the bench client, VRAM probe, GGUF expert sizes |
+| `patches/` | `git format-patch` exports of the two llama.cpp branches |
+
+The engine lives on WSL's own Linux disk because builds over `/mnt/c` are slow.
+
+## Machines
+
+- **Dev laptop:** RTX 3070 Ti Laptop GPU, 8 GB VRAM, Windows driver 610.62;
+  32 GB RAM, of which WSL2 gets 24 GB plus 32 GB swap (`%UserProfile%\.wslconfig`).
+- **Target laptop:** Dell Precision 7560, RTX A2000 Laptop GPU (4 GB), i7-11850H,
+  14 GiB RAM, Pop!_OS 26.04 (see [phase8](docs/phase8-inkling-linuxpc.md)).
+
+## Baseline engine
+
+Upstream llama.cpp ([ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp), MIT), pinned at release
+`b12865` (`a346a49f88`, 2026-11-30) on local branch `baseline`. It supports
+GPT-OSS (`src/models/openai-moe.cpp`) and already has `--n-cpu-moe` to keep
+expert weights in RAM.
+
+### Build (done 2026-11-30)
+
+Toolchain in Ubuntu-24.04: CUDA toolkit 13.3 (nvcc 13.3.73, from NVIDIA's
+`wsl-ubuntu` apt repo; no Linux driver, WSL uses the Windows one), GCC 13.3,
+CMake + Ninja. The build script is `/root/moe-engine/build.sh`:
+
+```bash
+cmake -S . -B build-cuda -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=86 -DCMAKE_CUDA_COMPILER=/usr/local/cuda/bin/nvcc
+cmake --build build-cuda -j 8
+```
+
+`86` is the 3070 Ti's architecture only, which keeps the build to about
+11 minutes; the Linux PC's GPU will need its own value. Programs land in
+`build-cuda/bin` (`llama-server`, `llama-bench`, `llama-cli`, ...), and
+`llama-server --list-devices` sees `CUDA0: RTX 3070 Ti Laptop GPU (8191 MiB)`.
+CMake couldn't download llama-server's prebuilt web page for this release;
+the server's API works without it.
+
+From PowerShell, run WSL scripts by file
+(`wsl.exe -d Ubuntu-24.04 -- bash /path/script.sh`): inline commands with
+`$` or quotes get mangled between PowerShell and bash.

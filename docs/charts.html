@@ -1,0 +1,498 @@
+<title>MoE Engine Findings</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600&family=Inter:wght@400;500;600&display=swap">
+<style>
+/* Layout: one reading column of findings, each a heading, the takeaway, a chart drawn at the column's real width, and its numbers in a table. */
+:root {
+  --page: #f9f9f7;
+  --surface: #fcfcfb;
+  --ink: #0b0b0b;
+  --ink-2: #52514e;
+  --muted: #898781;
+  --grid: #e1e0d9;
+  --axis: #c3c2b7;
+  --ring: rgba(11,11,11,0.10);
+  --s1: #2a78d6;   /* blue: MoE cache, GPU work */
+  --s2: #eb6834;   /* orange: layer split, CPU experts */
+  --s3: #1baf7a;   /* aqua: cache overhead */
+  --s4: #eda100;   /* yellow: uploads */
+  --seq-lo: #eef4fc;
+  --seq-hi: #0d366b;
+  --band: rgba(42,120,214,0.14);
+  --on-fill: #ffffff;
+  --on-yellow: #0b0b0b;
+  --display: "Space Grotesk", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --text: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --page: #0d0d0d; --surface: #1a1a19; --ink: #f0efec; --ink-2: #c3c2b7; --muted: #898781;
+    --grid: #2c2c2a; --axis: #383835; --ring: rgba(255,255,255,0.10);
+    --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500;
+    --seq-lo: #1f2730; --seq-hi: #9ec5f4; --band: rgba(57,135,229,0.22);
+    --on-fill: #ffffff; --on-yellow: #0b0b0b;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --page: #0d0d0d; --surface: #1a1a19; --ink: #f0efec; --ink-2: #c3c2b7; --muted: #898781;
+  --grid: #2c2c2a; --axis: #383835; --ring: rgba(255,255,255,0.10);
+  --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500;
+  --seq-lo: #1f2730; --seq-hi: #9ec5f4; --band: rgba(57,135,229,0.22);
+  --on-fill: #ffffff; --on-yellow: #0b0b0b;
+  color-scheme: dark;
+}
+body { background: var(--page); color: var(--ink); font-family: var(--text); font-size: 15px; line-height: 1.55; }
+.wrap { max-width: 860px; margin: 0 auto; padding-block: 40px 64px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: grid; gap: 56px; }
+header { display: grid; gap: 14px; }
+.kicker { font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+h1, h2 { font-family: var(--display); font-weight: 600; text-wrap: balance; margin: 0; letter-spacing: -0.01em; }
+h1 { font-size: clamp(28px, 5vw, 40px); line-height: 1.1; }
+h2 { font-size: 22px; line-height: 1.2; }
+p { margin: 0; max-width: 66ch; color: var(--ink-2); }
+header p { font-size: 16px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+.tile { background: var(--surface); border: 1px solid var(--ring); border-radius: 10px; padding: 14px 16px; display: grid; gap: 4px; align-content: start; }
+.tile b { font-family: var(--display); font-size: 30px; font-weight: 600; line-height: 1.1; color: var(--ink); }
+.tile span { font-size: 13px; color: var(--ink-2); line-height: 1.4; }
+section { display: grid; gap: 14px; min-width: 0; }
+.figure { background: var(--surface); border: 1px solid var(--ring); border-radius: 10px; padding: 16px 16px 12px; display: grid; gap: 10px; min-width: 0; }
+.chart { width: 100%; min-width: 0; position: relative; }
+.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13px; color: var(--ink-2); }
+.legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+.legend i.hatch { background-image: repeating-linear-gradient(45deg, rgba(255,255,255,0.55) 0 2px, transparent 2px 5px); }
+.note { font-size: 13px; color: var(--muted); max-width: 72ch; }
+details { font-size: 13px; color: var(--ink-2); }
+summary { cursor: pointer; color: var(--ink-2); width: fit-content; }
+summary:focus-visible { outline: 2px solid var(--s1); outline-offset: 2px; border-radius: 3px; }
+.tablewrap { overflow-x: auto; margin-top: 8px; }
+table { border-collapse: collapse; font-variant-numeric: tabular-nums; min-width: 100%; }
+th, td { text-align: right; padding: 5px 10px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; }
+th { color: var(--ink); font-weight: 600; }
+.tip { position: fixed; z-index: 20; pointer-events: none; background: var(--surface); color: var(--ink); border: 1px solid var(--ring);
+  box-shadow: 0 4px 14px rgba(0,0,0,0.12); border-radius: 8px; padding: 7px 10px; font-size: 13px; line-height: 1.4; max-width: 240px; }
+.tip b { font-weight: 600; }
+svg text { font-family: var(--text); }
+.pending { border: 1px dashed var(--axis); border-radius: 10px; padding: 16px; color: var(--ink-2); font-size: 14px; }
+@media (prefers-reduced-motion: no-preference) { .chart svg .mark { transition: opacity 120ms; } }
+</style>
+
+<div class="wrap">
+  <header>
+    <div class="kicker">gpt-oss-20b on an RTX 3070 Ti Laptop GPU (8 GB) · 30 Nov 2026</div>
+    <h1>Fitting a 12 GB model in 8 GB of VRAM, for coding work</h1>
+    <p>gpt-oss-20b has 24 layers of 32 experts and uses 4 per layer for each token. The experts are 9.5 GiB, more than the GPU can hold alongside everything else, so some live in system RAM. These charts show what we measured about which experts coding work uses, and how llama.cpp's built-in expert cache compares with keeping whole layers in RAM.</p>
+    <div class="tiles">
+      <div class="tile"><b>+28%</b><span>generation speed from the expert cache at the same VRAM (27.9 → 35.7 t/s)</span></div>
+      <div class="tile"><b>41.0 t/s</b><span>fastest setting found: <code>--moe-cache-mib 5663</code></span></div>
+      <div class="tile"><b>80%</b><span>of a layer's expert work done by its 16 most used experts</span></div>
+      <div class="tile"><b>0.4%</b><span>worst error of the calibrated replay against real runs</span></div>
+    </div>
+  </header>
+
+  <section>
+    <h2>Same VRAM, spent two ways</h2>
+    <p>llama.cpp can keep whole layers of experts on the GPU (<code>--n-cpu-moe</code>) or keep a cache of the experts in use (<code>--moe-cache-mib</code>). At every budget, the cache is faster.</p>
+    <div class="figure">
+      <div class="legend"><span><i style="background:var(--s2)"></i>Whole layers on the GPU</span><span><i style="background:var(--s1)"></i>Expert cache</span></div>
+      <div class="chart" id="c-vram" role="img" aria-label="Generation speed at three VRAM budgets for whole layers versus the expert cache"></div>
+    </div>
+    <p class="note">Generated tokens per second on 7 coding prompts, 512 tokens each. The 3.95 GiB whole-layer figure is from the baseline sweep (<code>llama-bench</code>, 128 tokens); the rest are from the coding runs.</p>
+    <details><summary>Show the numbers</summary><div class="tablewrap" id="t-vram"></div></details>
+  </section>
+
+  <section>
+    <h2>Which experts coding work uses</h2>
+    <p>Each row is a layer, each square one of its 32 experts, shaded by its share of that layer's work while generating. If use were even, every square would be 3.1%. Instead a handful stand out in most layers, and layers 10 to 13 and 23 are the most lopsided.</p>
+    <div class="figure">
+      <div class="chart" id="c-heat" role="img" aria-label="Heatmap of expert use per layer"></div>
+      <div class="legend" id="l-heat"></div>
+    </div>
+    <p class="note">48 coding prompts in 7 families (write, fix, refactor, tests, port, diff, multi-file), 65,825 generated tokens, greedy decoding.</p>
+  </section>
+
+  <section>
+    <h2>Half the experts do 80% of the work</h2>
+    <p>Sorting each layer's experts from most to least used, the top 16 handle 80% of its work on average. A cache doesn't have to hold everything to be useful.</p>
+    <div class="figure">
+      <div class="legend"><span><i style="background:var(--s1)"></i>Average over 24 layers</span><span><i style="background:var(--band)"></i>Range across layers</span><span><i style="background:var(--muted)"></i>Even use</span></div>
+      <div class="chart" id="c-cover" role="img" aria-label="Share of expert work covered by the top N experts"></div>
+    </div>
+    <p class="note" id="n-reuse"></p>
+    <details><summary>Show the numbers</summary><div class="tablewrap" id="t-cover"></div></details>
+  </section>
+
+  <section>
+    <h2>Bigger cache, more hits</h2>
+    <p>The share of expert uses the cache already holds climbs fast, then flattens: from 4 to 5.5 GiB it goes from 86% to 95%.</p>
+    <div class="figure">
+      <div class="legend"><span><i style="background:var(--s1)"></i>Coding prompts</span><span><i style="background:var(--s2)"></i>llama.cpp's tuning prompt (prose)</span></div>
+      <div class="chart" id="c-hits" role="img" aria-label="Cache hit rate by cache size"></div>
+    </div>
+    <p class="note">Hit rates from the cache's own statistics. The two small sizes were run by llama.cpp's tuning script on its prose prompt.</p>
+    <details><summary>Show the numbers</summary><div class="tablewrap" id="t-hits"></div></details>
+  </section>
+
+  <section>
+    <h2>Where a token's time goes</h2>
+    <p>With the cache, uploading missed experts costs about 8 ms a token. A larger part, about 11 ms, is the cache's own per-layer overhead, compared with a token that runs entirely on the GPU. A direct test further down confirms it.</p>
+    <div class="figure">
+      <div class="legend"><span><i style="background:var(--s1)"></i>GPU work</span><span><i style="background:var(--s2)"></i>Experts on the CPU</span><span><i class="hatch" style="background-color:var(--s3)"></i>Cache overhead (inferred)</span><span><i style="background:var(--s4)"></i>Uploading missed experts</span></div>
+      <div class="chart" id="c-time" role="img" aria-label="Milliseconds per generated token, split by where the time goes"></div>
+    </div>
+    <p class="note">Both rows use 4.74 GiB of VRAM for experts. Totals are measured. The split comes from two fitted models: GPU work (8.6 ms) from the <code>--n-cpu-moe</code> sweep, and the cache's fixed 19.6 ms from llama.cpp's tuning script. The overhead is the difference between the two, not a direct measurement yet.</p>
+    <details><summary>Show the numbers</summary><div class="tablewrap" id="t-time"></div></details>
+  </section>
+
+  <section>
+    <h2>Guessing the next layer's experts barely helps</h2>
+    <p>Uploading the experts the next layer will probably want, while the current layer runs, gains at most 4%, and only if those uploads cost nothing. If they compete with the real ones, it's slower.</p>
+    <div class="figure">
+      <div class="chart" id="c-pre" role="img" aria-label="Generation speed with and without next-layer prefetch"></div>
+    </div>
+    <p class="note">Replay of 48 coding prompts (first 200 generated tokens each) through a copy of llama.cpp's cache at 4854 MiB, with its fitted time model. Each task family was predicted from a table learned on the other six. Prefetch: up to 2 experts per layer with probability ≥ 0.05.</p>
+    <details><summary>Show the numbers</summary><div class="tablewrap" id="t-pre"></div></details>
+  </section>
+
+  <section>
+    <h2>The replay matches real runs</h2>
+    <p>Replaying the recorded routing through a copy of the cache, with llama.cpp's own fitted time model, predicts the measured speed and hit rate almost exactly. That's what makes the prefetch result above trustworthy.</p>
+    <div class="figure"><div class="tablewrap" id="t-cal"></div></div>
+  </section>
+
+  <section>
+    <h2>The overhead, measured directly</h2>
+    <p>Same expert work, every expert computed on the CPU, with and without the cache in the way. The cache adds about 13 ms a token, roughly 0.55 ms per layer. That matches the 11 ms estimate above, so the next step is finding where those milliseconds go inside the cache.</p>
+    <div class="figure">
+      <div class="chart" id="c-ab" role="img" aria-label="Milliseconds per token for the same CPU work with and without the cache"></div>
+    </div>
+    <p class="note">2 coding prompts, 256 generated tokens each. "Pinned" loads the experts into page-locked memory (<code>-lm none</code>), which the cache needs for fast uploads; it costs the CPU-only setup 6.8 ms, probably because the CPU's repacked fast kernels aren't used then. The cache run uses a 256 MiB cache that almost always misses, with every miss computed on the CPU (<code>--moe-cache-cpu-share 1</code>).</p>
+    <details><summary>Show the numbers</summary><div class="tablewrap" id="t-ab"></div></details>
+  </section>
+
+  <section>
+    <h2>CUDA graphs help the cache</h2>
+    <p>CUDA graphs let the GPU replay a recorded batch of kernels instead of having each one launched. Turning them off costs the cache 4 ms a token; the whole-layer split doesn't use them anyway.</p>
+    <div class="figure">
+      <div class="legend"><span><i style="background:var(--s1)"></i>CUDA graphs on</span><span><i style="background:var(--muted)"></i>CUDA graphs off</span></div>
+      <div class="chart" id="c-graphs" role="img" aria-label="Milliseconds per token with CUDA graphs on and off"></div>
+    </div>
+    <p class="note">Same 2 prompts. The cache at 4854 MiB is slower here than in the 7-prompt runs (31.1 vs 28.0 ms) because 512 tokens leave less time for it to warm up.</p>
+  </section>
+</div>
+<div class="tip" id="tip" hidden></div>
+
+<script>
+const DATA = {
+  vram: { budgets: ["3.95 GiB", "4.74 GiB", "5.53 GiB"], split: [24.25, 27.9, 31.4], cache: [29.9, 35.7, 41.0],
+          splitCfg: ["-ncmoe 14", "-ncmoe 12", "-ncmoe 10"], cacheCfg: ["4045 MiB", "4854 MiB", "5663 MiB"] },
+  hits: { coding: [[4045, 86.2], [4854, 91.7], [5663, 95.3]], prose: [[960, 35.5], [2880, 76.2]] },
+  time: [
+    { name: "Whole layers (-ncmoe 12)", total: 35.84, parts: [["GPU work", 8.6, "s1"], ["Experts on the CPU", 27.24, "s2"]] },
+    { name: "Expert cache (4854 MiB)", total: 28.01, parts: [["GPU work", 8.6, "s1"], ["Cache overhead (inferred)", 11.0, "s3", true], ["Uploading missed experts", 8.41, "s4"]] },
+  ],
+  pre: [["No prefetch", 33.7, false], ["Prefetch, uploads free", 35.0, true], ["Prefetch, half cost", 31.1, true], ["Prefetch, full cost", 28.0, true]],
+  cal: [[4045, 29.9, 29.7, -0.4, 86.2, 86.2], [4854, 35.7, 35.7, 0.1, 91.7, 91.7], [5663, 41.0, 41.0, 0.0, 95.3, 95.3]],
+  ab: [["All experts on the CPU (default load)", 61.21, "--muted"], ["All experts on the CPU, pinned", 67.97, "--muted"], ["Same, through the cache", 81.13, "--s1"]],
+  graphs: [["Whole layers (-ncmoe 12)", 37.27, 36.00], ["Expert cache (4854 MiB)", 31.07, 35.04]],
+};
+let EXP = null;
+
+const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const NS = "http://www.w3.org/2000/svg";
+function el(tag, attrs = {}, parent) {
+  const e = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  if (parent) parent.appendChild(e);
+  return e;
+}
+function text(parent, x, y, s, attrs = {}) {
+  const t = el("text", Object.assign({ x, y, fill: css("--ink-2"), "font-size": 12 }, attrs), parent);
+  t.textContent = s; return t;
+}
+const lin = (d0, d1, r0, r1) => (v) => r0 + (v - d0) / (d1 - d0) * (r1 - r0);
+// a bar with 4px rounded data end, square at the baseline
+function barPath(x, y, w, h, dir) {
+  const r = Math.min(4, w / 2, h / 2);
+  if (dir === "up") return `M${x},${y + h} V${y + r} Q${x},${y} ${x + r},${y} H${x + w - r} Q${x + w},${y} ${x + w},${y + r} V${y + h} Z`;
+  return `M${x},${y} H${x + w - r} Q${x + w},${y} ${x + w},${y + r} V${y + h - r} Q${x + w},${y + h} ${x + w - r},${y + h} H${x} Z`;
+}
+
+const tip = document.getElementById("tip");
+function hover(node, html) {
+  node.style.cursor = "default";
+  const show = (ev) => { tip.innerHTML = html; tip.hidden = false; move(ev); };
+  const move = (ev) => {
+    const r = tip.getBoundingClientRect();
+    let x = ev.clientX + 14, y = ev.clientY + 14;
+    if (x + r.width > innerWidth - 8) x = ev.clientX - r.width - 14;
+    if (y + r.height > innerHeight - 8) y = ev.clientY - r.height - 14;
+    tip.style.left = Math.max(8, x) + "px"; tip.style.top = Math.max(8, y) + "px";
+  };
+  node.addEventListener("pointerenter", show);
+  node.addEventListener("pointermove", move);
+  node.addEventListener("pointerleave", () => { tip.hidden = true; });
+  node.addEventListener("pointerdown", show);
+}
+function table(id, head, rows) {
+  const t = document.createElement("table");
+  t.innerHTML = "<thead><tr>" + head.map((h) => `<th>${h}</th>`).join("") + "</tr></thead><tbody>" +
+    rows.map((r) => "<tr>" + r.map((c) => `<td>${c}</td>`).join("") + "</tr>").join("") + "</tbody>";
+  document.getElementById(id).replaceChildren(t);
+}
+function yAxis(g, y, ticks, x0, x1, fmt) {
+  for (const v of ticks) {
+    el("line", { x1: x0, x2: x1, y1: y(v), y2: y(v), stroke: v === ticks[0] ? css("--axis") : css("--grid"), "stroke-width": 1 }, g);
+    text(g, x0 - 8, y(v) + 4, fmt(v), { "text-anchor": "end", fill: css("--muted") });
+  }
+}
+
+// ---------------------------------------------------------------- same VRAM
+function drawVram(host, W) {
+  const H = 300, m = { l: 44, r: 8, t: 22, b: 40 };
+  const s = el("svg", { viewBox: `0 0 ${W} ${H}`, width: W, height: H });
+  const y = lin(0, 45, H - m.b, m.t);
+  yAxis(s, y, [0, 10, 20, 30, 40], m.l, W - m.r, (v) => v);
+  text(s, m.l, 12, "tokens / s", { fill: css("--muted") });
+  const n = DATA.vram.budgets.length, gw = (W - m.l - m.r) / n, bw = Math.min(56, gw * 0.3);
+  DATA.vram.budgets.forEach((b, i) => {
+    const cx = m.l + gw * (i + 0.5);
+    [["split", "--s2", -1], ["cache", "--s1", 1]].forEach(([k, col, side]) => {
+      const v = DATA.vram[k][i], x = side < 0 ? cx - bw - 1 : cx + 1;
+      const p = el("path", { d: barPath(x, y(v), bw, y(0) - y(v), "up"), fill: css(col), class: "mark" }, s);
+      text(s, x + bw / 2, y(v) - 6, v.toFixed(1), { "text-anchor": "middle", fill: css("--ink"), "font-weight": 600 });
+      const lab = k === "split" ? `Whole layers (${DATA.vram.splitCfg[i]})` : `Expert cache (${DATA.vram.cacheCfg[i]})`;
+      hover(p, `<b>${lab}</b><br>${v.toFixed(1)} tokens/s at ${b}`);
+    });
+    const gain = Math.round(100 * (DATA.vram.cache[i] / DATA.vram.split[i] - 1));
+    text(s, cx, H - m.b + 18, b, { "text-anchor": "middle", fill: css("--ink-2") });
+    text(s, cx, H - m.b + 34, `+${gain}%`, { "text-anchor": "middle", fill: css("--muted") });
+  });
+  host.replaceChildren(s);
+}
+
+// ---------------------------------------------------------------- heatmap
+function mix(a, b, t) {
+  const p = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  const A = p(a), B = p(b);
+  return "rgb(" + A.map((v, i) => Math.round(v + (B[i] - v) * t)).join(",") + ")";
+}
+function drawHeat(host, W) {
+  if (!EXP) return;
+  const L = 24, E = 32, m = { l: 30, r: 4, t: 18, b: 4 };
+  const cw = (W - m.l - m.r) / E, ch = Math.max(9, Math.min(18, cw * 0.75));
+  const H = m.t + ch * L + m.b;
+  const s = el("svg", { viewBox: `0 0 ${W} ${H}`, width: W, height: H });
+  const lo = css("--seq-lo"), hi = css("--seq-hi"), vmax = 0.12;
+  text(s, m.l, 11, "expert 0", { fill: css("--muted"), "font-size": 11 });
+  text(s, W - m.r, 11, "expert 31", { fill: css("--muted"), "font-size": 11, "text-anchor": "end" });
+  for (let l = 0; l < L; l++) {
+    if (l % 2 === 0 || l === 23) text(s, m.l - 6, m.t + ch * l + ch / 2 + 4, String(l), { "text-anchor": "end", fill: css("--muted"), "font-size": 11 });
+    for (let e = 0; e < E; e++) {
+      const v = EXP.share[l][e], t = Math.min(1, Math.sqrt(v / vmax));
+      const r = el("rect", { x: m.l + cw * e + 0.5, y: m.t + ch * l + 0.5, width: Math.max(1, cw - 1), height: Math.max(1, ch - 1), rx: 1.5, fill: mix(lo, hi, t), class: "mark" }, s);
+      hover(r, `<b>Layer ${l}, expert ${e}</b><br>${(100 * v).toFixed(1)}% of the layer's expert work<br><span style="color:${css("--muted")}">even use would be 3.1%</span>`);
+    }
+  }
+  host.replaceChildren(s);
+  const leg = document.getElementById("l-heat");
+  const stops = [0, 0.031, 0.06, 0.12];
+  leg.innerHTML = `<span>Share of the layer's work:</span>` + stops.map((v) =>
+    `<span><i style="background:${mix(lo, hi, Math.min(1, Math.sqrt(v / vmax)))};border:1px solid var(--ring)"></i>${v === 0.12 ? "12% or more" : (100 * v).toFixed(v ? 1 : 0) + "%"}</span>`).join("");
+}
+
+// ---------------------------------------------------------------- coverage
+function drawCover(host, W) {
+  if (!EXP) return;
+  const H = 280, m = { l: 44, r: 12, t: 16, b: 36 };
+  const s = el("svg", { viewBox: `0 0 ${W} ${H}`, width: W, height: H });
+  const x = lin(1, 32, m.l, W - m.r), y = lin(0, 1, H - m.b, m.t);
+  yAxis(s, y, [0, 0.25, 0.5, 0.75, 1], m.l, W - m.r, (v) => Math.round(v * 100) + "%");
+  for (const n of [1, 4, 8, 16, 24, 32]) text(s, x(n), H - m.b + 18, n, { "text-anchor": "middle", fill: css("--muted") });
+  text(s, (m.l + W - m.r) / 2, H - 4, "most used experts kept, per layer", { "text-anchor": "middle", fill: css("--muted") });
+  const N = [...Array(32).keys()].map((i) => i + 1);
+  const band = N.map((n, i) => `${x(n)},${y(EXP.cover_max[i])}`).join(" ") + " " + N.slice().reverse().map((n) => `${x(n)},${y(EXP.cover_min[n - 1])}`).join(" ");
+  el("polygon", { points: band, fill: css("--band") }, s);
+  el("line", { x1: x(1), y1: y(1 / 32), x2: x(32), y2: y(1), stroke: css("--muted"), "stroke-width": 1.5, "stroke-dasharray": "4 4" }, s);
+  el("polyline", { points: N.map((n, i) => `${x(n)},${y(EXP.cover_mean[i])}`).join(" "), fill: "none", stroke: css("--s1"), "stroke-width": 2, "stroke-linejoin": "round" }, s);
+  const v16 = EXP.cover_mean[15];
+  el("circle", { cx: x(16), cy: y(v16), r: 5, fill: css("--s1"), stroke: css("--surface"), "stroke-width": 2 }, s);
+  text(s, x(16) + 10, y(v16) + 18, `top 16: ${(100 * v16).toFixed(1)}%`, { fill: css("--ink"), "font-weight": 600 });
+  text(s, x(22), y(22 / 32) + 22, "even use", { fill: css("--muted") });
+  // crosshair
+  const cross = el("line", { y1: m.t, y2: H - m.b, stroke: css("--axis"), "stroke-width": 1, visibility: "hidden" }, s);
+  const dot = el("circle", { r: 4, fill: css("--s1"), stroke: css("--surface"), "stroke-width": 2, visibility: "hidden" }, s);
+  const hit = el("rect", { x: m.l, y: m.t, width: W - m.l - m.r, height: H - m.t - m.b, fill: "transparent" }, s);
+  hit.addEventListener("pointermove", (ev) => {
+    const r = s.getBoundingClientRect(), px = (ev.clientX - r.left) * (W / r.width);
+    const n = Math.max(1, Math.min(32, Math.round(1 + (px - m.l) / (W - m.l - m.r) * 31)));
+    cross.setAttribute("x1", x(n)); cross.setAttribute("x2", x(n)); cross.setAttribute("visibility", "visible");
+    dot.setAttribute("cx", x(n)); dot.setAttribute("cy", y(EXP.cover_mean[n - 1])); dot.setAttribute("visibility", "visible");
+    tip.innerHTML = `<b>Top ${n} of 32 experts</b><br>average ${(100 * EXP.cover_mean[n - 1]).toFixed(1)}% of the work<br>layers range ${(100 * EXP.cover_min[n - 1]).toFixed(0)}–${(100 * EXP.cover_max[n - 1]).toFixed(0)}%`;
+    tip.hidden = false;
+    const tr = tip.getBoundingClientRect();
+    let tx = ev.clientX + 14; if (tx + tr.width > innerWidth - 8) tx = ev.clientX - tr.width - 14;
+    tip.style.left = tx + "px"; tip.style.top = (ev.clientY + 14) + "px";
+  });
+  hit.addEventListener("pointerleave", () => { tip.hidden = true; cross.setAttribute("visibility", "hidden"); dot.setAttribute("visibility", "hidden"); });
+  host.replaceChildren(s);
+}
+
+// ---------------------------------------------------------------- hit rate
+function drawHits(host, W) {
+  const H = 260, m = { l: 44, r: 16, t: 16, b: 36 };
+  const s = el("svg", { viewBox: `0 0 ${W} ${H}`, width: W, height: H });
+  const x = lin(0, 6000, m.l, W - m.r), y = lin(0, 100, H - m.b, m.t);
+  yAxis(s, y, [0, 25, 50, 75, 100], m.l, W - m.r, (v) => v + "%");
+  for (const v of [0, 1000, 2000, 3000, 4000, 5000, 6000]) text(s, x(v), H - m.b + 18, v === 0 ? "0" : v / 1000 + "k", { "text-anchor": "middle", fill: css("--muted") });
+  text(s, (m.l + W - m.r) / 2, H - 4, "cache size, MiB", { "text-anchor": "middle", fill: css("--muted") });
+  const pts = DATA.hits.coding;
+  el("polyline", { points: pts.map(([a, b]) => `${x(a)},${y(b)}`).join(" "), fill: "none", stroke: css("--s1"), "stroke-width": 2 }, s);
+  const dots = [...DATA.hits.prose.map((p) => [...p, "--s2", "prose prompt"]), ...pts.map((p) => [...p, "--s1", "coding prompts"])];
+  for (const [a, b, col, lab] of dots) {
+    const c = el("circle", { cx: x(a), cy: y(b), r: 5, fill: css(col), stroke: css("--surface"), "stroke-width": 2, class: "mark" }, s);
+    const big = el("circle", { cx: x(a), cy: y(b), r: 14, fill: "transparent" }, s);
+    hover(big, `<b>${a} MiB cache</b><br>${b}% hits on ${lab}`);
+    text(s, x(a), y(b) - 12, b + "%", { "text-anchor": "middle", fill: css("--ink"), "font-weight": 600 });
+  }
+  host.replaceChildren(s);
+}
+
+// ---------------------------------------------------------------- time per token
+function drawTime(host, W) {
+  const narrow = W < 560;
+  const rowH = 34, gap = narrow ? 46 : 26, m = { l: narrow ? 8 : 190, r: 56, t: 8, b: 30 };
+  const H = m.t + DATA.time.length * (rowH + gap) + m.b;
+  const s = el("svg", { viewBox: `0 0 ${W} ${H}`, width: W, height: H });
+  const x = lin(0, 40, m.l, W - m.r);
+  for (const v of [0, 10, 20, 30, 40]) {
+    el("line", { x1: x(v), x2: x(v), y1: m.t, y2: H - m.b, stroke: v ? css("--grid") : css("--axis") }, s);
+    text(s, x(v), H - m.b + 18, v + " ms", { "text-anchor": "middle", fill: css("--muted") });
+  }
+  // hatch for the inferred segment
+  const defs = el("defs", {}, s);
+  const pat = el("pattern", { id: "hatch", width: 6, height: 6, patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)" }, defs);
+  el("rect", { width: 6, height: 6, fill: css("--s3") }, pat);
+  el("line", { x1: 0, y1: 0, x2: 0, y2: 6, stroke: "rgba(255,255,255,0.5)", "stroke-width": 2 }, pat);
+  DATA.time.forEach((row, i) => {
+    const top = m.t + i * (rowH + gap) + (narrow ? 18 : 0);
+    if (narrow) text(s, m.l, top - 6, row.name, { fill: css("--ink"), "font-weight": 600 });
+    else text(s, m.l - 10, top + rowH / 2 + 4, row.name, { "text-anchor": "end", fill: css("--ink"), "font-weight": 600 });
+    let acc = 0;
+    row.parts.forEach(([name, v, col, hatched], j) => {
+      const x0 = x(acc) + (j ? 1 : 0), w = x(acc + v) - x(acc) - (j ? 1 : 0) - (j < row.parts.length - 1 ? 1 : 0);
+      const last = j === row.parts.length - 1;
+      const shape = last ? el("path", { d: barPath(x0, top, w, rowH, "right"), fill: hatched ? "url(#hatch)" : css("--" + col), class: "mark" }, s)
+                         : el("rect", { x: x0, y: top, width: w, height: rowH, fill: hatched ? "url(#hatch)" : css("--" + col), class: "mark" }, s);
+      if (w > 34) text(s, x0 + w / 2, top + rowH / 2 + 4, v.toFixed(1), { "text-anchor": "middle", fill: col === "s4" ? css("--on-yellow") : css("--on-fill"), "font-weight": 600 });
+      hover(shape, `<b>${name}</b><br>${v.toFixed(1)} ms of ${row.total.toFixed(1)} ms per token`);
+      acc += v;
+    });
+    text(s, x(row.total) + 8, top + rowH / 2 + 4, row.total.toFixed(1) + " ms", { fill: css("--ink"), "font-weight": 600 });
+  });
+  host.replaceChildren(s);
+}
+
+// ---------------------------------------------------------------- prefetch
+function drawPre(host, W) {
+  const narrow = W < 560;
+  const rowH = 26, gap = narrow ? 30 : 12, m = { l: narrow ? 8 : 170, r: 48, t: 6, b: 30 };
+  const H = m.t + DATA.pre.length * (rowH + gap) + m.b;
+  const s = el("svg", { viewBox: `0 0 ${W} ${H}`, width: W, height: H });
+  const x = lin(0, 40, m.l, W - m.r);
+  for (const v of [0, 10, 20, 30, 40]) {
+    el("line", { x1: x(v), x2: x(v), y1: m.t, y2: H - m.b, stroke: v ? css("--grid") : css("--axis") }, s);
+    text(s, x(v), H - m.b + 18, v + " t/s", { "text-anchor": "middle", fill: css("--muted") });
+  }
+  DATA.pre.forEach(([name, v, isPre], i) => {
+    const top = m.t + i * (rowH + gap) + (narrow ? 14 : 0);
+    if (narrow) text(s, m.l, top - 5, name, { fill: css("--ink-2") });
+    else text(s, m.l - 10, top + rowH / 2 + 4, name, { "text-anchor": "end", fill: css("--ink-2") });
+    const p = el("path", { d: barPath(x(0), top, x(v) - x(0), rowH, "right"), fill: isPre ? css("--s1") : css("--muted"), class: "mark" }, s);
+    const d = v - 33.7;
+    text(s, x(v) + 6, top + rowH / 2 + 4, v.toFixed(1), { fill: css("--ink"), "font-weight": 600 });
+    hover(p, `<b>${name}</b><br>${v.toFixed(1)} tokens/s` + (isPre ? `<br>${d >= 0 ? "+" : ""}${(100 * d / 33.7).toFixed(0)}% vs no prefetch` : ""));
+  });
+  el("line", { x1: x(33.7), x2: x(33.7), y1: m.t, y2: H - m.b, stroke: css("--ink-2"), "stroke-width": 1, "stroke-dasharray": "3 3" }, s);
+  host.replaceChildren(s);
+}
+
+// ---------------------------------------------------------------- A/B overhead
+function hbars(host, W, rows, xmax, unit, ref) {
+  const narrow = W < 560;
+  const rowH = 26, gap = narrow ? 30 : 12, m = { l: narrow ? 8 : 250, r: 64, t: 6, b: 30 };
+  const H = m.t + rows.length * (rowH + gap) + m.b;
+  const s = el("svg", { viewBox: `0 0 ${W} ${H}`, width: W, height: H });
+  const x = lin(0, xmax, m.l, W - m.r);
+  const step = xmax / 4;
+  for (let v = 0; v <= xmax; v += step) {
+    el("line", { x1: x(v), x2: x(v), y1: m.t, y2: H - m.b, stroke: v ? css("--grid") : css("--axis") }, s);
+    text(s, x(v), H - m.b + 18, v + " " + unit, { "text-anchor": "middle", fill: css("--muted") });
+  }
+  rows.forEach(([name, v, col, tipText], i) => {
+    const top = m.t + i * (rowH + gap) + (narrow ? 14 : 0);
+    if (narrow) text(s, m.l, top - 5, name, { fill: css("--ink-2") });
+    else text(s, m.l - 10, top + rowH / 2 + 4, name, { "text-anchor": "end", fill: css("--ink-2") });
+    const p = el("path", { d: barPath(x(0), top, x(v) - x(0), rowH, "right"), fill: css(col), class: "mark" }, s);
+    text(s, x(v) + 6, top + rowH / 2 + 4, v.toFixed(1), { fill: css("--ink"), "font-weight": 600 });
+    hover(p, `<b>${name}</b><br>${v.toFixed(1)} ${unit} per token` + (tipText ? `<br>${tipText}` : ""));
+  });
+  host.replaceChildren(s);
+}
+function drawAb(host, W) {
+  const base = DATA.ab[1][1];
+  hbars(host, W, DATA.ab.map(([n, v, c]) => [n, v, c, n.includes("cache") ? `+${(v - base).toFixed(1)} ms over the pinned run` : ""]), 100, "ms");
+}
+function drawGraphs(host, W) {
+  const rows = [];
+  for (const [n, on, off] of DATA.graphs) { rows.push([n + ", on", on, "--s1"]); rows.push([n + ", off", off, "--muted"]); }
+  hbars(host, W, rows, 40, "ms");
+}
+
+// ---------------------------------------------------------------- tables
+function tables() {
+  table("t-ab", ["Setup", "ms per token", "tokens/s"], DATA.ab.map(([n, v]) => [n, v.toFixed(1), (1000 / v).toFixed(1)]));
+  table("t-vram", ["VRAM for experts", "Whole layers", "t/s", "Expert cache", "t/s", "Gain"],
+    DATA.vram.budgets.map((b, i) => [b, DATA.vram.splitCfg[i], DATA.vram.split[i].toFixed(1), DATA.vram.cacheCfg[i], DATA.vram.cache[i].toFixed(1),
+      "+" + Math.round(100 * (DATA.vram.cache[i] / DATA.vram.split[i] - 1)) + "%"]));
+  table("t-hits", ["Cache MiB", "Prompt", "Hits"],
+    [...DATA.hits.prose.map(([a, b]) => [a, "prose (tuning script)", b + "%"]), ...DATA.hits.coding.map(([a, b]) => [a, "coding (7 prompts)", b + "%"])]);
+  table("t-time", ["Setup", "Part", "ms per token"],
+    DATA.time.flatMap((r) => [...r.parts.map(([n, v]) => [r.name, n, v.toFixed(1)]), [r.name, "Total (measured)", r.total.toFixed(1)]]));
+  table("t-pre", ["Setup", "t/s", "vs no prefetch"],
+    DATA.pre.map(([n, v]) => [n, v.toFixed(1), n === "No prefetch" ? "" : ((v - 33.7) >= 0 ? "+" : "") + (100 * (v - 33.7) / 33.7).toFixed(0) + "%"]));
+  table("t-cal", ["Cache MiB", "Measured t/s", "Predicted t/s", "Error", "Hits (cache log)", "Hits (replay)"],
+    DATA.cal.map(([a, mt, pt, e, h1, h2]) => [a, mt.toFixed(1), pt.toFixed(1), (e > 0 ? "+" : "") + e.toFixed(1) + "%", h1 + "%", h2 + "%"]));
+  if (EXP) {
+    table("t-cover", ["Experts kept per layer", "Average share", "Lowest layer", "Highest layer"],
+      [1, 2, 4, 8, 12, 16, 20, 24, 28, 32].map((n) => [n, (100 * EXP.cover_mean[n - 1]).toFixed(1) + "%", (100 * EXP.cover_min[n - 1]).toFixed(1) + "%", (100 * EXP.cover_max[n - 1]).toFixed(1) + "%"]));
+    document.getElementById("n-reuse").textContent =
+      `Use also repeats in time: ${(100 * EXP.reuse).toFixed(1)}% of the experts a token picks were also picked by the token before it, against 12.5% by chance. That's why a cache that follows recent use works.`;
+  }
+}
+
+// ---------------------------------------------------------------- render
+const charts = [["c-vram", drawVram], ["c-heat", drawHeat], ["c-cover", drawCover], ["c-hits", drawHits], ["c-time", drawTime], ["c-pre", drawPre], ["c-ab", drawAb], ["c-graphs", drawGraphs]];
+function renderAll() {
+  for (const [id, fn] of charts) {
+    const host = document.getElementById(id);
+    const w = Math.max(280, Math.floor(host.clientWidth));
+    fn(host, w);
+  }
+  tables();
+}
+let raf = 0;
+const again = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(renderAll); };
+new ResizeObserver(again).observe(document.querySelector(".wrap"));
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", again);
+new MutationObserver(again).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+renderAll();
+fetch("chart-data.json").then((r) => r.json()).then((d) => { EXP = d; renderAll(); }).catch(() => {
+  for (const id of ["c-heat", "c-cover"]) document.getElementById(id).textContent = "The expert-use data didn't load. Reload the page to try again.";
+});
+</script>

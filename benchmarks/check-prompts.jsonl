@@ -1,0 +1,2 @@
+{"id": "check-c-ringbuf", "family": "generate", "lang": "c", "text": "Write a C99 ring buffer for bytes with a fixed capacity given at init: init, push, pop, count. No dynamic allocation; the caller passes the storage. Code only."}
+{"id": "check-py-fix", "family": "debug", "lang": "python", "text": "This function should return the n-th Fibonacci number but fib(1) returns 0. Fix it and show the corrected function only.\n\n```python\ndef fib(n):\n    a, b = 0, 1\n    for _ in range(n - 1):\n        a, b = b, a + b\n    return a\n```"}
