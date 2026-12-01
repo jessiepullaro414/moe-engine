@@ -1,6 +1,7 @@
 # Inkling 2 Mini UD-IQ4_XS served by our llama.cpp build (tools/linuxpc/build-native.sh) on the
 # target laptop, OpenAI-compatible API on port 8080. Settings from docs/phase9-ram-tier.md:
-# memory-mapped experts, prompt cache and checkpoints off so all free RAM holds experts,
+# memory-mapped experts, the in-RAM prompt cache off so free RAM holds experts, 2 context checkpoints
+# (~164 MiB each) so a conversation's next turn reads only its new tokens (docs/phase11-copies-and-turns.md),
 # looped layers 6-7 on the 4 GB GPU. Prompts are read in 1024-token batches with the experts copied to
 # the GPU (op offload; fits in 4 GB with our scheduler patch, docs/phase10-prompt-reading.md).
 #   sudo cp llama-inkling.service /etc/systemd/system/ && sudo systemctl daemon-reload
@@ -12,10 +13,13 @@ Wants=network-online.target
 
 [Service]
 User=base
+# Prompt batches under 192 tokens stay on the CPU: copying every expert to the GPU costs ~4.6 s
+# however few tokens there are, the CPU reads ~38 tokens a second (break-even ~175 tokens).
+Environment=GGML_OP_OFFLOAD_MIN_BATCH=192
 ExecStart=/home/base/src/llama.cpp/build/bin/llama-server \
   -m /home/base/models/inkling-2-mini/Inkling-2-Mini-UD-IQ4_XS.gguf --alias inkling-2-mini \
   --host 0.0.0.0 --port 8080 -ngl 99 -fa on -c 8192 -np 1 -b 2048 -ub 1024 \
-  --cache-ram 0 -ctxcp 0 \
+  --cache-ram 0 -ctxcp 2 \
   -ot blk\\.(6|7)\\.ffn_(gate_up|down)_exps\\.(weight|scale)=CUDA0 -cmoe
 Restart=on-failure
 RestartSec=10

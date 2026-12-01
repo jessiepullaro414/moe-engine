@@ -5,6 +5,7 @@
 # Reference: all experts on the CPU, --no-op-offload, -ub 512. Then:
 #   control  - the same CPU path at -ub 256 (how much harmless arithmetic-order noise looks like)
 #   gpu      - op offload (experts copied to the GPU and computed there), -ub 512
+#   gpu-kvq8 - the same with an 8-bit KV cache (-ctk q8_0 -ctv q8_0), with KVQ8=1
 # -ub stays at 512: llama-perplexity needs logits for every token, 0.76 MiB each on the GPU.
 set -uo pipefail
 B=~/moe-bench; bin=~/src/llama.cpp/build/bin
@@ -19,8 +20,9 @@ run() { local name=$1; shift; echo "=== $name: $*"; $bin/llama-perplexity $commo
 run base    -ub 512 --no-op-offload --kl-divergence-base $B/kld-base.bin
 run control -ub 256 --no-op-offload --kl-divergence-base $B/kld-base.bin --kl-divergence
 run gpu     -ub 512                 --kl-divergence-base $B/kld-base.bin --kl-divergence
+[ "${KVQ8:-0}" = 1 ] && run gpu-kvq8 -ub 512 -ctk q8_0 -ctv q8_0 --kl-divergence-base $B/kld-base.bin --kl-divergence
 [ $was_active = 1 ] && sudo systemctl start llama-inkling
-for n in base control gpu; do
+for n in base control gpu $([ "${KVQ8:-0}" = 1 ] && echo gpu-kvq8); do
   echo "--- $n"
   grep -E 'Final estimate|Mean    KLD|Maximum KLD|99.9%   KLD|Same top p|Mean PPL\(Q\)|Mean PPL\(base\)|RMS Δp|prompt eval time' $B/kld-$n.log | sed 's/^/  /'
 done
