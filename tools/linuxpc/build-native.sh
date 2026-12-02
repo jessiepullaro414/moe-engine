@@ -4,10 +4,11 @@
 # cache slots, a fresh GPU copy of a reused offloaded weight in each split, keeping the checkpoint at the
 # first user message, reading ahead the weights the next splits copy). Toolchain from the distro: nvidia-cuda-toolkit (12.4, host compiler g++-13),
 # cmake, ninja-build, ccache.
-#   bash build-native.sh            -> ~/src/llama.cpp/build/bin/llama-server
+#   bash build-native.sh            -> ~/src/llama.cpp/build/bin/llama-server  ($SRC instead of ~/src if set)
 set -euo pipefail
 TAG=b12865
-mkdir -p ~/src && cd ~/src
+SRC=${SRC:-~/src}   # SRC=/some/dir builds a separate copy (used to check the steps reproduce the service's build)
+mkdir -p "$SRC" && cd "$SRC"
 [ -d moe-engine ] || git clone -q https://github.com/jessiepullaro414/moe-engine.git
 git -C moe-engine pull -q --ff-only
 if [ ! -d llama.cpp ]; then

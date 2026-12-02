@@ -1,0 +1,145 @@
+# Repeating the Inkling 2 Mini setup
+
+Everything needed to rebuild the server we ended up with in phases 8–12: Inkling 2 Mini UD-IQ4_XS
+on a laptop with a 4 GB GPU, served to a coding editor. Every setting is listed with what it does
+and where it was measured. The files named here are in this repo.
+
+## What we ran it on
+
+- GPU: NVIDIA RTX A2000 Laptop GPU, 4 GB (about 3.7 GB usable), PCIe 4.0 x8, driver 595.
+- CPU: Intel Core i7-11850H, 8 cores, AVX-512. RAM: 14 GiB (DDR4, two channels).
+- Storage: NVMe; the model sits on LUKS2 + LVM (device-mapper), which is why the read-ahead
+  setting below exists.
+- OS: Pop!_OS 26.04, kernel 7.2. Its defaults left alone: swappiness 180 with zram swap.
+
+On other hardware the numbers will differ, and the GPU-layer placement in step 5 is sized for 4 GB.
+
+## 1. Packages
+
+```
+sudo apt install nvidia-cuda-toolkit cmake ninja-build ccache g++-13 git curl python3
+```
+
+The distro's CUDA toolkit is 12.4; its compiler needs g++-13 as the host compiler (the system's gcc
+is 15). Installing it left the 595 driver alone. For profiling only: `linux-tools-$(uname -r)`
+(perf) and `nsight-systems` (see `tools/linuxpc/profile-kernels.sh` for its quirk).
+
+## 2. The model
+
+```
+bash tools/linuxpc/get-inkling.sh
+```
+
+Downloads `Inkling-2-Mini-UD-IQ4_XS.gguf` (15.7 GB) and `Inkling-2-Mini-UD-Q2_K_XL.gguf` (9.1 GB)
+from `unsloth/Inkling-2-Mini-GGUF` on Hugging Face to `~/models/inkling-2-mini` and checks:
+
+| File | SHA-256 |
+|---|---|
+| UD-IQ4_XS | `374970bf6f151fc50da49419751c3e77b82e373a3b9445ded617bd386cd12163` |
+| UD-Q2_K_XL | `b42841608ea380ddde5a3f1125081357128a3c71b80d006246de4e31292fc6c1` |
+
+## 3. Build llama.cpp
+
+```
+bash tools/linuxpc/build-native.sh
+```
+
+Clones llama.cpp at release **b12865** (`a346a49`) into `~/src/llama.cpp`, applies five patches from
+`patches/` with `git am`, in this order, and builds `llama-server` and `llama-bench` for this CPU
+(`GGML_NATIVE=ON`) and GPU (`CMAKE_CUDA_ARCHITECTURES=86`). About 7 minutes on 8 cores.
+
+| Patch | What it does | Needed for | Measured in |
+|---|---|---|---|
+| `moe-cache-keep-the-expert-biases-…` | keeps gpt-oss's expert biases on the GPU with the MoE cache | gpt-oss with `--moe-cache-mib`; harmless here | [phase 7](phase7-engine-patches.md) |
+| `moe-cache-share-the-slots-of-looped-layers-…` | looped layers share MoE cache slots | Inkling with `--moe-cache-mib`; harmless here | [phase 8](phase8-inkling-linuxpc.md) |
+| `ggml-backend-give-each-split-its-own-copy-…` | a fresh GPU copy of a reused offloaded weight per split | **required**: without it, GPU prompt reading wants a 6.8 GB buffer | [phase 10](phase10-prompt-reading.md) |
+| `server-keep-the-context-checkpoint-at-the-first-user…` | keeps the checkpoint at the first user message when pruning | a new agent thread starting in ~1 s after many turns | [phase 12](phase12-generation.md) |
+| `ggml-backend-read-ahead-the-host-weights-…` | `madvise(WILLNEED)` on the weights two splits ahead | faster prompts after long generation (likely, p ≈ 0.07) | [phase 12](phase12-generation.md) |
+
+The experimental `moe-cache-experimental-device-side-lookups-…` patch is not applied.
+
+`SRC=/other/dir bash tools/linuxpc/build-native.sh` builds a separate copy;
+`tools/linuxpc/repro-check.sh` does that and checks it answers exactly like the service's build.
+
+## 4. System setting: read-ahead
+
+```
+sudo cp tools/linuxpc/61-moe-readahead.rules /etc/udev/rules.d/
+sudo udevadm control --reload
+sudo udevadm trigger --action=change --subsystem-match=block --sysname-match='dm-*'
+cat /sys/block/dm-*/queue/read_ahead_kb      # 2048
+```
+
+Raises read-ahead on the device-mapper volumes from 128 KB to 2 MB: cold reads of the model
+through LUKS went from 1.07 to 2.78 GB/s, and the first prompts after a restart from ~20 to ~130
+tokens a second ([phase 10](phase10-prompt-reading.md)). If the model sits on a plain partition
+instead, the same `read_ahead_kb` applies to that disk; we didn't measure that case.
+
+Nothing else at system level is needed. The 10 GiB memlock limit in
+`/etc/security/limits.d/90-moe-memlock.conf` was only for the `moe-pin` experiment of
+[phase 9](phase9-ram-tier.md), which isn't used.
+
+## 5. The service
+
+```
+mkdir -p ~/moe-bench ~/.local/share/llama-inkling/slots
+cp tools/linuxpc/llama-inkling-slot.sh ~/moe-bench/ && chmod +x ~/moe-bench/llama-inkling-slot.sh
+sudo cp tools/linuxpc/llama-inkling.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now llama-inkling
+```
+
+The unit and the hook use `/home/base/...` and `User=base`; change them for another user. Every
+setting in [`llama-inkling.service`](../tools/linuxpc/llama-inkling.service):
+
+| Setting | What it does | Why | Measured in |
+|---|---|---|---|
+| `-ngl 99` | all non-expert weights on the GPU | | [phase 8](phase8-inkling-linuxpc.md) |
+| `-cmoe` | expert weights in system memory (memory-mapped) | 13 GiB of experts don't fit in 4 GB | phase 8 |
+| `-ot 'blk\.(6)\.ffn_(gate_up\|down)_exps\.(weight\|scale)=CUDA0'` | looped layer 6's experts on the GPU | a looped layer's experts are used 3× a token; one fits next to a 32k context | [phase 8](phase8-inkling-linuxpc.md), [phase 11](phase11-copies-and-turns.md) |
+| `-fa on` | flash attention | | |
+| `-c 32768`, `-np 1` | 32k context, one slot | Zed's agent sends ~13k tokens up front | phase 11 |
+| `-ctk q8_0 -ctv q8_0` | 8-bit KV cache | fits 32k in 4 GB; +0.27% perplexity in our KL check | phase 11 |
+| `-b 2048 -ub 1024` | prompts read in 1,024-token batches, experts copied to the GPU (op offload, the default) | ~170 t/s instead of ~44; needs patch 3 | [phase 10](phase10-prompt-reading.md) |
+| `GGML_OP_OFFLOAD_MIN_BATCH=192` (environment) | batches under 192 tokens stay on the CPU | copying every expert costs ~4.6 s however few tokens; break-even ~175 | phase 11 |
+| `--cache-ram 0` | no in-RAM prompt cache | it took the RAM the experts need: 4.8 → 13.4 t/s | [phase 9](phase9-ram-tier.md) |
+| `-ctxcp 6` | 6 context checkpoints (89 MiB each) | later turns and new threads read only their new tokens | phase 11, [phase 12](phase12-generation.md) |
+| `--slot-save-path` + `ExecStop`/`ExecStartPost` hooks | slot saved on stop, restored on start | a new thread after a restart: 2.6 s instead of 158 s | phase 12 |
+| `--host 0.0.0.0 --port 8080 --alias inkling-2-mini` | OpenAI-compatible API on the home network | | |
+| threads: default (8) | | 12 and 16 were slower | phase 12 |
+
+Tried and not used: `--no-op-offload` (phase 8's way to fit 4 GB, superseded by patch 3), `-ub 2048`
+(faster long prompts, slower generation), the MoE cache (`--moe-cache-mib`) on this card, locking hot
+experts in RAM (`moe-pin`), speculative decoding (`--spec-type ngram-*`), more threads.
+
+## 6. An editor
+
+Zed (`settings.json`), with the server's address:
+
+```jsonc
+"language_models": {
+  "llama.cpp": {
+    "api_url": "http://SERVER:8080",
+    "auto_discover": false,
+    "available_models": [
+      { "name": "inkling-2-mini", "display_name": "Inkling 2 Mini", "max_tokens": 32768,
+        "supports_tools": true, "supports_images": false }
+    ]
+  }
+},
+"agent": { "default_model": { "provider": "llama.cpp", "model": "inkling-2-mini" } }
+```
+
+No API key: the server has none. Inkling reasons before it answers, so leave room in `max_tokens`.
+
+## 7. Checking it
+
+| Check | Script (in `tools/linuxpc/`) | What we got |
+|---|---|---|
+| Same build as ours | `repro-check.sh` | 2026-12-02: a fresh build from GitHub in 6 m 45 s, the same source as the service's, and identical greedy answers to a 159-token prompt (CPU route) and a 3,239-token one (GPU route) |
+| Prompt reading | `bench-prefill-server.sh` with `CTX=32768 SIZES=4096,12000` | ~155–160 t/s |
+| Generation | the same script (7 coding prompts) | ~15 t/s short context, ~14.5 at 16k |
+| New agent threads | `bench-threads.sh NAME --cache-ram 0 -ctxcp 6` (`ATURNS=8` for a long thread) | second thread ~1 s |
+| Output unchanged by GPU prompt reading | `kld-check.sh` | KL at the CPU path's own noise level |
+| After a restart | `slot-persist-test.sh` | new thread 2.6–2.7 s |
+
+These scripts stop the service while they run and start it again.

@@ -26,6 +26,9 @@ Two more patches keep the checkpoint at the end of a coding agent's instructions
 and read ahead the experts a prompt batch will copy; with the slot saved across restarts, a
 new agent thread starts in ~1 s instead of ~100 s ([details](docs/phase12-generation.md)).
 
+**To repeat the Inkling setup** (packages, model checksums, build, every setting and why):
+[docs/reproduce.md](docs/reproduce.md).
+
 ## Where things are
 
 | What | Where |
