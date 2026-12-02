@@ -29,7 +29,10 @@ if curl -sf localhost:$port/health > /dev/null; then
   r0=$(reads)
   python3 $B/bench_prefill_client.py $port $SRC $B/pfs-$name.json $SIZES 2
   echo "  prompt reading read $(( ($(reads) - r0) / 1000000 )) MB from the NVMe"
-  [ "${GEN:-1}" = 1 ] && python3 $B/bench_client.py $port $B/bench-prompts.jsonl $B/pfs-$name-gen.json 512 | grep TOTAL
+  # GENREPS=2: a warm-up pass of the generation benchmark, then the measured one (pfs-NAME-gen.json)
+  for g in $(seq 1 ${GENREPS:-1}); do
+    [ "${GEN:-1}" = 1 ] && python3 $B/bench_client.py $port $B/bench-prompts.jsonl $B/pfs-$name-gen.json 512 | grep TOTAL | sed "s/^/  pass $g:/"
+  done
 else
   echo "  server did not start"; grep -E 'failed|out of memory' $B/pfs-$name.log | head -3
 fi

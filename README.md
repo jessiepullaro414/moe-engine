@@ -22,6 +22,9 @@ output ([details](docs/phase10-prompt-reading.md)).
 With two context checkpoints, a conversation's later turns read only their new tokens
 (31–35 s → 1.4–3.7 s a turn at ~5,000 tokens); the expert copies themselves can't go
 faster on that laptop's PCIe 4.0 x8 link ([details](docs/phase11-copies-and-turns.md)).
+Two more patches keep the checkpoint at the end of a coding agent's instructions and tools,
+and read ahead the experts a prompt batch will copy; with the slot saved across restarts, a
+new agent thread starts in ~1 s instead of ~100 s ([details](docs/phase12-generation.md)).
 
 ## Where things are
 
@@ -34,9 +37,9 @@ faster on that laptop's PCIe 4.0 x8 link ([details](docs/phase11-copies-and-turn
 | `tools/` | `moe-trace` (expert tracer), `cost-bench` (PCIe and expert compute timing) and the WSL scripts that build and run them |
 | `benchmarks/` | the coding prompt set and its builder |
 | `analysis/` | Python that checks and analyses traces |
-| `docs/` | plan, [baseline](docs/baseline.md), [Phase 3 traces](docs/phase3-traces.md), [Phase 4 simulation](docs/phase4-simulation.md), [Phase 5: upstream's MoE cache](docs/phase5-upstream-cache.md), [Phase 6: calibration and prefetch](docs/phase6-prefetch.md), [engine changes: bias patch and GPU lookup](docs/phase7-engine-patches.md), [draft upstream PR](docs/upstream-pr-moe-cache-bias.md), [Inkling 2 Mini on the Linux PC](docs/phase8-inkling-linuxpc.md), [Phase 9: RAM tier](docs/phase9-ram-tier.md), [Phase 10: prompt reading](docs/phase10-prompt-reading.md), [Phase 11: copies and conversations](docs/phase11-copies-and-turns.md) |
+| `docs/` | plan, [baseline](docs/baseline.md), [Phase 3 traces](docs/phase3-traces.md), [Phase 4 simulation](docs/phase4-simulation.md), [Phase 5: upstream's MoE cache](docs/phase5-upstream-cache.md), [Phase 6: calibration and prefetch](docs/phase6-prefetch.md), [engine changes: bias patch and GPU lookup](docs/phase7-engine-patches.md), [draft upstream PR](docs/upstream-pr-moe-cache-bias.md), [Inkling 2 Mini on the Linux PC](docs/phase8-inkling-linuxpc.md), [Phase 9: RAM tier](docs/phase9-ram-tier.md), [Phase 10: prompt reading](docs/phase10-prompt-reading.md), [Phase 11: copies and conversations](docs/phase11-copies-and-turns.md), [Phase 12: generation and agents](docs/phase12-generation.md) |
 | `tools/linuxpc/` | scripts copied to and run on the target laptop (`~/moe-bench`): server runs, the bench client, VRAM probe, GGUF expert sizes, `moe-pin` (locks hot experts in RAM) and its profile, the native build script and the systemd service |
-| `patches/` | `git format-patch` exports of the llama.cpp branches: expert biases on the device, looped layers sharing cache slots, a GPU copy of a reused offloaded weight per split (all three worth offering upstream), and the experimental GPU-side lookup |
+| `patches/` | `git format-patch` exports of the llama.cpp branches: expert biases on the device, looped layers sharing cache slots, a GPU copy of a reused offloaded weight per split, the first-user-message checkpoint, weight read-ahead (worth offering upstream), and the experimental GPU-side lookup |
 
 The engine lives on WSL's own Linux disk because builds over `/mnt/c` are slow.
 
