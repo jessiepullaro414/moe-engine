@@ -122,3 +122,26 @@ the same output (phase 10's KL check).
 
 Not measured: conversations longer than the 8,192-token context, several clients at once (one
 slot), output quality of IQ4 itself.
+
+## 32k context for coding agents
+
+Zed's agent sent 13,238 tokens on its first request (its instructions and tool list), against the
+service's 8,192. What fits at `-c 32768` (`probe-buffers.sh` with `CTX=`, `-ub 1024`):
+
+| Setup | VRAM | |
+|---|---:|---|
+| **q8_0 KV, looped layer 6 on the GPU** | 3,419 MiB | fits |
+| f16 KV, no looped layer on the GPU | 3,499 MiB | fits |
+| q8_0 KV, layers 6, 7, `-c 24576` | — | CUDA out of memory |
+| f16 KV, layer 6, `-c 24576` | 3,741 MiB | too close to the limit |
+
+`bench-prefill-server.sh` with `CTX=32768 SIZES=4096,12000`:
+
+| Setup | 11,987-token prompt | 4,092-token prompt | Generation | NVMe read while generating |
+|---|---:|---:|---:|---:|
+| **q8_0 KV, layer 6** | 154.4, 154.6 t/s (77.6 s) | 136.4, 159.6 t/s | 15.4 t/s | 178 MB |
+| f16 KV, no looped layer | 32.6, 29.8 t/s | 41.0, 25.3 t/s | 9.2 t/s | 42,176 MB |
+
+With every expert on the CPU the IQ4 experts no longer fit in RAM and thrash. The service now runs
+`-c 32768 -ctk q8_0 -ctv q8_0` with layer 6 on the GPU: four times the context for 0.7 t/s of
+generation and the q8_0 KV cache's +0.27% perplexity (above).

@@ -14,7 +14,7 @@ reads() { awk '$3 == "nvme0n1" {print $6 * 512}' /proc/diskstats; }
 was_active=0
 if systemctl is-active -q llama-inkling; then was_active=1; sudo systemctl stop llama-inkling; fi
 sync; echo 3 | sudo tee /proc/sys/vm/drop_caches > /dev/null
-$bin/llama-server -m "$M" --port $port --host 127.0.0.1 -ngl 99 -fa on -c 8192 -np 1 -lv 4 \
+$bin/llama-server -m "$M" --port $port --host 127.0.0.1 -ngl 99 -fa on -c ${CTX:-8192} -np 1 -lv 4 \
   --cache-ram 0 -ctxcp 0 "$@" > $B/pfs-$name.log 2>&1 &
 pid=$!
 nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits -lms 500 > $B/pfs-$name.vram &
