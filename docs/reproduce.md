@@ -76,6 +76,18 @@ through LUKS went from 1.07 to 2.78 GB/s, and the first prompts after a restart 
 tokens a second ([phase 10](phase10-prompt-reading.md)). If the model sits on a plain partition
 instead, the same `read_ahead_kb` applies to that disk; we didn't measure that case.
 
+Then the kernel's memory reserves, so more of the RAM holds experts
+([phase 14](phase14-ram-headroom.md)):
+
+```
+sudo cp tools/linuxpc/99-moe-memory.conf /etc/sysctl.d/
+sudo sysctl -p /etc/sysctl.d/99-moe-memory.conf
+```
+
+It sets `vm.watermark_scale_factor = 10` (Pop!_OS ships 125) and `vm.min_free_kbytes = 67584`: NVMe
+reads while generating fell from 3–5 GB per benchmark pass to under 1 GB. Don't use `sysctl --system`
+for this on Pop!_OS: it also resets `vm.swappiness` to 10 until the next boot.
+
 Nothing else at system level is needed. The 10 GiB memlock limit in
 `/etc/security/limits.d/90-moe-memlock.conf` was only for the `moe-pin` experiment of
 [phase 9](phase9-ram-tier.md), which isn't used.
@@ -103,13 +115,14 @@ setting in [`llama-inkling.service`](../tools/linuxpc/llama-inkling.service):
 | `-b 2048 -ub 1024` | prompts read in 1,024-token batches, experts copied to the GPU (op offload, the default) | ~170 t/s instead of ~44; needs patch 3 | [phase 10](phase10-prompt-reading.md) |
 | `GGML_OP_OFFLOAD_MIN_BATCH=192` (environment) | batches under 192 tokens stay on the CPU | copying every expert costs ~4.6 s however few tokens; break-even ~175 | phase 11 |
 | `--cache-ram 0` | no in-RAM prompt cache | it took the RAM the experts need: 4.8 → 13.4 t/s | [phase 9](phase9-ram-tier.md) |
-| `-ctxcp 6` | 6 context checkpoints (89 MiB each) | later turns and new threads read only their new tokens | phase 11, [phase 12](phase12-generation.md) |
+| `-ctxcp 3` | 3 context checkpoints (89 MiB each) | later turns and new threads read only their new tokens; with the anchor patch 3 do what 6 did, in half the RAM | phase 11, [phase 12](phase12-generation.md), [phase 14](phase14-ram-headroom.md) |
 | `--slot-save-path` + `ExecStop`/`ExecStartPost` hooks | slot saved on stop, restored on start | a new thread after a restart: 2.6 s instead of 158 s | phase 12 |
 | `--host 0.0.0.0 --port 8080 --alias inkling-2-mini` | OpenAI-compatible API on the home network | | |
 | threads: default (8) | | 12 and 16 were slower | phase 12 |
 
 Tried and not used: `--no-op-offload` (phase 8's way to fit 4 GB, superseded by patch 3), `-ub 2048`
-(faster long prompts, slower generation), the MoE cache (`--moe-cache-mib`) on this card, locking hot
+(faster long prompts, slower generation), the MoE cache (`--moe-cache-mib`, also with
+`--moe-cache-cpu-share 0.99`: 12% faster generation at short context, slower agent steps at long context), locking hot
 experts in RAM (`moe-pin`), speculative decoding (`--spec-type ngram-*`), more threads.
 
 ## 6. An editor
@@ -139,7 +152,8 @@ No API key: the server has none. Inkling reasons before it answers, so leave roo
 | Same build as ours | `repro-check.sh` | 2026-12-02: a fresh build from GitHub in 6 m 45 s, the same source as the service's, and identical greedy answers to a 159-token prompt (CPU route) and a 3,239-token one (GPU route) |
 | Prompt reading | `bench-prefill-server.sh` with `CTX=32768 SIZES=4096,12000` | ~155–160 t/s |
 | Generation | the same script (7 coding prompts) | ~15 t/s short context, ~14.5 at 16k |
-| New agent threads | `bench-threads.sh NAME --cache-ram 0 -ctxcp 6` (`ATURNS=8` for a long thread) | second thread ~1 s |
+| New agent threads | `bench-threads.sh NAME --cache-ram 0 -ctxcp 3` (`ATURNS=8` for a long thread) | second thread ~1 s |
+| Prompt steps after generation | `bench-churn.sh NAME` (`LONG=1` for a 12k-token prefix) | 6–7 s |
 | Output unchanged by GPU prompt reading | `kld-check.sh` | KL at the CPU path's own noise level |
 | How close the file is to the original weights | `kld-variants.sh UD-IQ4_XS.gguf` (needs UD-Q8_K_XL) | KLD 0.0039 against a 0.0025 noise floor ([phase 13](phase13-how-close-is-q4.md)) |
 | After a restart | `slot-persist-test.sh` | new thread 2.6–2.7 s |

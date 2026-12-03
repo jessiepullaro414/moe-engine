@@ -1,7 +1,7 @@
 # Inkling 2 Mini UD-IQ4_XS served by our llama.cpp build (tools/linuxpc/build-native.sh) on the
 # target laptop, OpenAI-compatible API on port 8080. Settings from docs/phase9-ram-tier.md:
-# memory-mapped experts, the in-RAM prompt cache off so free RAM holds experts, 6 context checkpoints
-# (~89 MiB each with the q8_0 KV cache) so a conversation's next turn reads only its new tokens and a new
+# memory-mapped experts, the in-RAM prompt cache off so free RAM holds experts, 3 context checkpoints
+# (~89 MiB each with the q8_0 KV cache; with the anchor patch 3 do what 6 did, docs/phase14-ram-headroom.md) so a conversation's next turn reads only its new tokens and a new
 # thread with the same preamble (an editor agent's instructions and tools) starts from it
 # (docs/phase11-copies-and-turns.md, docs/phase12-generation.md),
 # Prompts are read in 1024-token batches with the experts copied to the GPU (op offload; fits in 4 GB with
@@ -23,7 +23,7 @@ Environment=GGML_OP_OFFLOAD_MIN_BATCH=192
 ExecStart=/home/base/src/llama.cpp/build/bin/llama-server \
   -m /home/base/models/inkling-2-mini/Inkling-2-Mini-UD-IQ4_XS.gguf --alias inkling-2-mini \
   --host 0.0.0.0 --port 8080 -ngl 99 -fa on -c 32768 -np 1 -b 2048 -ub 1024 \
-  -ctk q8_0 -ctv q8_0 --cache-ram 0 -ctxcp 6 \
+  -ctk q8_0 -ctv q8_0 --cache-ram 0 -ctxcp 3 \
   --slot-save-path /home/base/.local/share/llama-inkling/slots/ \
   -ot blk\\.(6)\\.ffn_(gate_up|down)_exps\\.(weight|scale)=CUDA0 -cmoe
 # keep the slot (conversation cache and checkpoints) across restarts: tools/linuxpc/llama-inkling-slot.sh
