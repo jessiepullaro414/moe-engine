@@ -13,3 +13,5 @@ get() {  # file sha256
 }
 get Inkling-2-Mini-UD-IQ4_XS.gguf  374970bf6f151fc50da49419751c3e77b82e373a3b9445ded617bd386cd12163
 get Inkling-2-Mini-UD-Q2_K_XL.gguf b42841608ea380ddde5a3f1125081357128a3c71b80d006246de4e31292fc6c1
+# the original weights (22.9 GB), only for accuracy checks (kld-variants.sh): REFERENCE=1 bash get-inkling.sh
+[ "${REFERENCE:-0}" = 1 ] && get Inkling-2-Mini-UD-Q8_K_XL.gguf 2da51788d43a17e1f033bec420fa83ba9cb87ac1f0130dc9135a4d2ed2678b68

@@ -37,6 +37,7 @@ from `unsloth/Inkling-2-Mini-GGUF` on Hugging Face to `~/models/inkling-2-mini` 
 |---|---|
 | UD-IQ4_XS | `374970bf6f151fc50da49419751c3e77b82e373a3b9445ded617bd386cd12163` |
 | UD-Q2_K_XL | `b42841608ea380ddde5a3f1125081357128a3c71b80d006246de4e31292fc6c1` |
+| UD-Q8_K_XL (optional: the original weights, as an accuracy reference) | `2da51788d43a17e1f033bec420fa83ba9cb87ac1f0130dc9135a4d2ed2678b68` |
 
 ## 3. Build llama.cpp
 
@@ -140,6 +141,7 @@ No API key: the server has none. Inkling reasons before it answers, so leave roo
 | Generation | the same script (7 coding prompts) | ~15 t/s short context, ~14.5 at 16k |
 | New agent threads | `bench-threads.sh NAME --cache-ram 0 -ctxcp 6` (`ATURNS=8` for a long thread) | second thread ~1 s |
 | Output unchanged by GPU prompt reading | `kld-check.sh` | KL at the CPU path's own noise level |
+| How close the file is to the original weights | `kld-variants.sh UD-IQ4_XS.gguf` (needs UD-Q8_K_XL) | KLD 0.0039 against a 0.0025 noise floor ([phase 13](phase13-how-close-is-q4.md)) |
 | After a restart | `slot-persist-test.sh` | new thread 2.6–2.7 s |
 
 These scripts stop the service while they run and start it again.
