@@ -1,6 +1,6 @@
 #!/bin/bash
 # Two agent threads sharing a ~12k-token preamble (bench_threads_client.py) against one llama-server
-# setup: the service's settings (32k context, q8_0 KV, looped layer 6 on the GPU) plus the given args.
+# setup: the service's settings (32k context, or CTX=40960 as the service runs, q8_0 KV, looped layer 6 on the GPU) plus the given args.
 # Stops llama-inkling.service meanwhile.
 #   bash bench-threads.sh NAME [extra llama-server args...]     e.g. -ctxcp 6, --cache-ram 1536
 set -uo pipefail
@@ -14,7 +14,7 @@ if [ -n "${CACHE:-}" ]; then place=(-cmoe --moe-cache-mib ${CACHE%%:*} --moe-cac
 cat ~/src/llama.cpp/docs/build.md ~/src/llama.cpp/README.md > $B/preamble-source.md
 was_active=0
 if systemctl is-active -q llama-inkling; then was_active=1; sudo systemctl stop llama-inkling; fi
-GGML_SCHED_PROFILE=${PROFILE:-} GGML_OP_OFFLOAD_MIN_BATCH=192 $bin/llama-server -m "$M" --port $port --host 127.0.0.1 -ngl 99 -fa on -c 32768 -np 1 -lv 4 \
+GGML_SCHED_PROFILE=${PROFILE:-} GGML_OP_OFFLOAD_MIN_BATCH=192 $bin/llama-server -m "$M" --port $port --host 127.0.0.1 -ngl 99 -fa on -c ${CTX:-32768} -np 1 -lv 4 \
   -b 2048 -ub 1024 -ctk q8_0 -ctv q8_0 "${place[@]}" "$@" > $B/thr-$name.log 2>&1 &
 pid=$!
 for i in $(seq 1 300); do curl -sf localhost:$port/health > /dev/null && break; kill -0 $pid 2>/dev/null || break; sleep 1; done
