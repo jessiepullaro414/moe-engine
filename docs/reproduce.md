@@ -160,12 +160,12 @@ tokens or more; below that, type `/compact` before a thread fills, or start a ne
 | Check | Script (in `tools/linuxpc/`) | What we got |
 |---|---|---|
 | Same build as ours | `repro-check.sh` | 2026-12-02: a fresh build from GitHub in 6 m 45 s, the same source as the service's, and identical greedy answers to a 159-token prompt (CPU route) and a 3,239-token one (GPU route) |
-| Prompt reading | `bench-prefill-server.sh` with `CTX=32768 SIZES=4096,12000` | ~155–160 t/s |
-| Generation | the same script (7 coding prompts) | ~15 t/s short context, ~14.5 at 16k |
-| New agent threads | `bench-threads.sh NAME --cache-ram 0 -ctxcp 3` (`ATURNS=8` for a long thread) | second thread ~1 s |
-| Prompt steps after generation | `bench-churn.sh NAME` (`LONG=1` for a 12k-token prefix) | 6–7 s |
+| Prompt reading | `bench-prefill-server.sh` with `CTX=40960 SIZES=4096,12000,38000 GENREPS=2` (`SRC` = a long source file) | 154–156 t/s at 12k, 146–147 at 38k |
+| Generation | the same script (7 coding prompts) | 15.5 t/s short context, 14.8–15.0 at 13k, 13.6–13.9 at 34k (`bench-longgen.sh`) |
+| New agent threads | `CTX=40960 ATURNS=8 bench-threads.sh NAME --cache-ram 0 -ctxcp 3` | second thread 0.7 s |
+| Prompt steps after generation | `CTX=40960 bench-churn.sh NAME` (`LONG=1` for a 12k-token prefix) | 6–7 s (the first step after a start 8–9 s); 6.7–6.9 s with `LONG=1` |
 | Output unchanged by GPU prompt reading | `kld-check.sh` | KL at the CPU path's own noise level |
 | How close the file is to the original weights | `kld-variants.sh UD-IQ4_XS.gguf` (needs UD-Q8_K_XL) | KLD 0.0039 against a 0.0025 noise floor ([phase 13](phase13-how-close-is-q4.md)) |
 | After a restart | `slot-persist-test.sh` | new thread 2.6–2.7 s |
 
-These scripts stop the service while they run and start it again.
+These scripts stop the service while they run and start it again. Numbers measured 2026-12-03, two rounds: [phase 15](phase15-service-as-it-runs.md).
