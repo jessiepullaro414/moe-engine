@@ -143,7 +143,18 @@ read-ahead. A draft for the first exists ([upstream-pr-moe-cache-bias.md](upstre
   submitted.
 - **Laptop:** no.
 
-### 4. Inkling's looped-layer GPU kernels — Opus
+### 4. Inkling's looped-layer GPU kernels — patch written, [phase 17](phase17-looped-layer-kernels.md); laptop measurement open
+
+Result on the dev PC (8 GB card): the three kernels go from 3.2–3.7 to 1.75–1.84 ms per generated token,
+nearly all of it in `depth_mix` (16–19 to about 5 µs a launch; it was waiting on memory, not launch-bound).
+Output is bit-identical: 65 of 65 op hashes and 3,584 of 3,584 logits rows over the 7 prompts. Tokens per
+second there moved about 1%, inside that machine's noise. Expected on the laptop: 0.7–1 ms a token,
+about 15.5 to 15.7 t/s (inferred). The patch is in `patches/` and not in the build. Still to do: the
+laptop A/B (`tools/kernels/laptop-ab.sh`, commands in the phase doc), after task 10 says which llama.cpp
+the service should be on, because master has its own rewrite of `depth_mix` (slower than ours, and with a
+different order of the sums).
+
+The brief as it was given:
 
 `depth_mix`, `loop_ctrl_up` and `loop_ctrl_down` take ~2.9 ms of each token's ~20 ms on the GPU
 ([phase 12](phase12-generation.md)): one block per query per token, sums recomputed in every block.
