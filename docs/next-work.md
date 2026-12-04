@@ -96,7 +96,28 @@ pressure and never checked.
   cache win at long context too, or the doc says why it can't on this machine.
 - **Laptop:** yes. **Risk:** may end as "no fix"; that is an acceptable result.
 
-### 3. Prepare the patches for upstream — Sonnet (Opus to review the code)
+### 3. Prepare the patches for upstream — done, [docs/upstream/](upstream/)
+
+Result: five independent branches on llama.cpp master `59b716523` (2026-12-03, 108 commits after b12865),
+patch files in `patches/master-59b716523/`, one PR text per patch with notes for the owner on top. Nothing
+was submitted. What it found:
+
+- **Two of the five are already open upstream as other people's PRs:** looped layers sharing cache slots
+  (#33130) and per-split weight copies (#33256, which has a scheduler test). llama.cpp's rules say not to
+  open a duplicate; test and comment on those instead.
+- **Biases on the device** still pays on master (gpt-oss-20b, 8 GB card: 30/37/42 t/s to 38/49/60 at three
+  cache sizes). Its output is no longer bit-identical to master with the cache on (5 of 7 prompts match; it
+  matches master with the biases forced onto the GPU 7 of 7). No KL figure yet.
+- **Checkpoint anchor** saves less on master than on b12865, because upstream changed checkpointing: a new
+  thread re-reads 511 tokens on master against 15 with the patch (about 1–1.5 s on the dev PC). Answers
+  after a restore differ from master's in the last bits.
+- **Per-split copies** make prompt reading slower where master's buffer fits (8 GB card: 252 to 153 t/s at
+  `-ub 256`); they only pay on a card too small for the shared copies, which was not re-tested on master.
+- **Read-ahead** shows nothing on a machine where the model fits in RAM; its case is the 4 GB laptop.
+- Not done: the full `test-backend-ops` run, perplexity checks, the project's CI run. llama.cpp asks for an
+  AI-use disclosure, `Assisted-by:` trailers (done), and one open PR at a time from new contributors.
+
+This opened task 10 below. The brief as it was given:
 
 Five patches are worth offering to llama.cpp: expert biases on the device, looped layers sharing cache
 slots, per-split copies of reused offloaded weights, the first-user-message checkpoint anchor, weight
@@ -170,6 +191,21 @@ Nsight recordings, old logs. In the repo: `tools/linuxpc-get-inkling.sh` (supers
 `tools/linuxpc/get-inkling.sh`), `bench-pin.sh` and `moe-pin.c` (kept for reference, unused). The
 website's research articles should get the phase numbers each task produces, in the plain build-log
 voice the existing ones use, and only pushed with the owner's OK.
+
+### 10. Current llama.cpp master on the laptop — Sonnet to measure, Opus if it needs porting
+
+The service runs release b12865 with five patches. Task 3 found that master has since changed both the
+scheduler's weight copies and the server's checkpoints, and that two of our patches exist as open PRs
+there. Nobody has run master on the 4 GB card.
+
+- **Do:** build master plus the patches in `patches/master-59b716523/` in a separate tree on the laptop
+  (`SRC=` in `build-native.sh`, never the service's tree). First question: does plain master fit the
+  service's configuration at all (40,960 context, op offload for prompt batches)? Then the phase 15 set
+  (`bench-prefill-server.sh`, `bench-threads.sh`, `bench-churn.sh`, `bench-longgen.sh`) for master with
+  none, some and all of the patches, against the current build, and `kld-check.sh` between the builds.
+- **Done when:** a table says which build the service should run and which of our patches still earn
+  their place on master. Do not switch the service; recommend.
+- **Laptop:** yes, 3–4 hours.
 
 ## Not worth another try
 
