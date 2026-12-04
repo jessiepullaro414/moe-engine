@@ -1,0 +1,374 @@
+From b94221fc0da5650dc44b99c4ce6917965afb1135 Mon Sep 17 00:00:00 2001
+From: jessie pullaro <jessiepullaro414@users.noreply.github.com>
+Date: Fri, 4 Dec 2026 06:49:09 -0500
+Subject: [PATCH] ggml-cuda : fewer waits for memory in the Inkling 2 depth mix
+ and loop controller
+
+Every output element is computed with the same float operations in the same order as before, so the
+results are bit-identical; only when the loads are issued and how the work is grouped changes.
+
+- depth_mix: the number of stack rows is a template parameter (1 to 16) and each thread loads all of
+  its elements for all rows (9 per row at 2304 channels and 256 threads) before the sums, which run in
+  the old order. Before, every element was a separate wait for memory, twice per block. Still one
+  block of 256 threads per (query, token).
+- loop_ctrl_down: the two block reductions share one barrier, with the steps of block_reduce<SUM>.
+  The load loop is unchanged: loading a thread's elements all first made this kernel slower.
+- loop_ctrl_up: lane 0 reads cur and msg before the dot products, and the two rank elements of a lane
+  are loaded together.
+
+Inkling 2 Mini generation on an RTX 3070 Ti Laptop GPU (Nsight Systems, per launch): depth_mix
+16.0-17.3 -> 4.8-5.2 us, loop_ctrl_down 6.6-6.9 -> 6.5-6.8 us, loop_ctrl_up 6.3-6.7 -> 5.7-5.9 us;
+the three together 3.2-3.4 -> 1.75-1.84 ms per token.
+---
+ ggml/src/ggml-cuda/inkling2.cu  | 229 ++++++++++++++++++++++----------
+ ggml/src/ggml-cuda/inkling2.cuh |   4 +
+ 2 files changed, 165 insertions(+), 68 deletions(-)
+
+diff --git a/ggml/src/ggml-cuda/inkling2.cu b/ggml/src/ggml-cuda/inkling2.cu
+index b96270396..2b1db7f6e 100644
+--- a/ggml/src/ggml-cuda/inkling2.cu
++++ b/ggml/src/ggml-cuda/inkling2.cu
+@@ -161,16 +161,19 @@ void ggml_cuda_op_short_conv(ggml_backend_cuda_context & ctx, const ggml_cuda_sh
+     }
+ }
+ 
+-// one block per (query, token): the dot products of the B stack rows and of cur with the query, the softmax over the
+-// B + 1 rows and the weighted sum; the norm of cur is a scale of its dot product
+-template <int block_size>
+-static __global__ void depth_mix_f32(
+-        const float * stack, const float * cur, const float * query, float * dst, const int n, const int B, const int Q,
++// one block per (query, token): the dot products of the NB stack rows and of cur with the query, the softmax over the
++// NB + 1 rows and the weighted sum; the norm of cur is a scale of its dot product
++// a thread takes its elements i = tid + k*block_size in chunks of NI: the loads of a chunk first, for all rows (NB is a
++// template parameter so that no branch separates them), then the sums in the order of k, so every sum is the same chain
++// of operations as one element at a time, with one wait for memory per chunk instead of one per element
++template <int block_size, int NB>
++static __global__ void __launch_bounds__(block_size, 1) depth_mix_f32(
++        const float * stack, const float * cur, const float * query, float * dst, const int n, const int Q,
+         const int64_t stack_s1, const int64_t stack_s2, const int64_t cur_s1, const int64_t query_s1,
+         const bool norm_cur, const float eps, const float scale) {
+     ggml_cuda_pdl_lc();
+-    constexpr int MAX = GGML_CUDA_DEPTH_MIX_MAX_ROWS;
+-    constexpr int NW  = block_size/WARP_SIZE;
++    constexpr int NW = block_size/WARP_SIZE;
++    constexpr int NI = GGML_CUDA_INKLING2_CHUNK;
+ 
+     const int q    = blockIdx.x;
+     const int t    = blockIdx.y;
+@@ -182,92 +185,124 @@ static __global__ void depth_mix_f32(
+     const float * st = stack + t*stack_s2;
+     const float * xc = cur   + t*cur_s1;
+ 
+-    // [0, B): the stack rows, MAX: cur, MAX + 1: the sum of squares of cur
+-    float acc[MAX + 2];
++    // [0, NB): the stack rows, NB: cur, NB + 1: the sum of squares of cur
++    float acc[NB + 2];
+ #pragma unroll
+-    for (int r = 0; r < MAX + 2; ++r) {
++    for (int r = 0; r < NB + 2; ++r) {
+         acc[r] = 0.0f;
+     }
+ 
+     ggml_cuda_pdl_sync();
+ 
+-    for (int i = tid; i < n; i += block_size) {
+-        const float qi = qv[i];
++    for (int i0 = tid; i0 < n; i0 += NI*block_size) {
++        float qi[NI];
++        float xi[NI];
++        float si[NB][NI];
++#pragma unroll
++        for (int u = 0; u < NI; ++u) {
++            const int  i  = i0 + u*block_size;
++            const bool in = i < n;
++            qi[u] = in ? qv[i] : 0.0f;
++#pragma unroll
++            for (int r = 0; r < NB; ++r) {
++                si[r][u] = in ? st[r*stack_s1 + i] : 0.0f;
++            }
++            xi[u] = in ? xc[i] : 0.0f;
++        }
++#pragma unroll
++        for (int u = 0; u < NI; ++u) {
++            if (i0 + u*block_size < n) {
+ #pragma unroll
+-        for (int r = 0; r < MAX; ++r) {
+-            if (r < B) {
+-                acc[r] += st[r*stack_s1 + i]*qi;
++                for (int r = 0; r < NB; ++r) {
++                    acc[r] += si[r][u]*qi[u];
++                }
++                acc[NB]     += xi[u]*qi[u];
++                acc[NB + 1] += xi[u]*xi[u];
+             }
+         }
+-        const float xi = xc[i];
+-        acc[MAX]     += xi*qi;
+-        acc[MAX + 1] += xi*xi;
+     }
+ 
+-    __shared__ float s_acc[NW][MAX + 2];
++    __shared__ float s_acc[NW][NB + 2];
+ #pragma unroll
+-    for (int r = 0; r < MAX + 2; ++r) {
+-        if (r < B || r >= MAX) {
+-            acc[r] = warp_reduce_sum(acc[r]);
+-            if (lane == 0) {
+-                s_acc[warp][r] = acc[r];
+-            }
++    for (int r = 0; r < NB + 2; ++r) {
++        acc[r] = warp_reduce_sum(acc[r]);
++        if (lane == 0) {
++            s_acc[warp][r] = acc[r];
+         }
+     }
+     __syncthreads();
+ #pragma unroll
+-    for (int r = 0; r < MAX + 2; ++r) {
+-        if (r < B || r >= MAX) {
+-            acc[r] = 0.0f;
++    for (int r = 0; r < NB + 2; ++r) {
++        acc[r] = 0.0f;
+ #pragma unroll
+-            for (int w = 0; w < NW; ++w) {
+-                acc[r] += s_acc[w][r];
+-            }
++        for (int w = 0; w < NW; ++w) {
++            acc[r] += s_acc[w][r];
+         }
+     }
+ 
+-    const float sc = norm_cur ? rsqrtf(acc[MAX + 1]/n + eps) : 1.0f;
++    const float sc = norm_cur ? rsqrtf(acc[NB + 1]/n + eps) : 1.0f;
+ 
+-    float mx = scale*(sc*acc[MAX]);
++    float mx = scale*(sc*acc[NB]);
+ #pragma unroll
+-    for (int r = 0; r < MAX; ++r) {
+-        if (r < B) {
+-            acc[r] = scale*acc[r];
+-            mx = fmaxf(mx, acc[r]);
+-        }
++    for (int r = 0; r < NB; ++r) {
++        acc[r] = scale*acc[r];
++        mx = fmaxf(mx, acc[r]);
+     }
+ 
+-    float p_cur = expf(scale*(sc*acc[MAX]) - mx);
++    float p_cur = expf(scale*(sc*acc[NB]) - mx);
+     float sum = 0.0f;
+ #pragma unroll
+-    for (int r = 0; r < MAX; ++r) {
+-        if (r < B) {
+-            acc[r] = expf(acc[r] - mx);
+-            sum += acc[r];
+-        }
++    for (int r = 0; r < NB; ++r) {
++        acc[r] = expf(acc[r] - mx);
++        sum += acc[r];
+     }
+     sum += p_cur;
+ 
+     const float inv = 1.0f/sum;
+ #pragma unroll
+-    for (int r = 0; r < MAX; ++r) {
++    for (int r = 0; r < NB; ++r) {
+         acc[r] *= inv;
+     }
+     p_cur *= inv*sc;
+ 
+-    for (int i = tid; i < n; i += block_size) {
+-        float o = 0.0f;
++    // the same chunks: each output element sums its rows in the order of r, then cur
++    for (int i0 = tid; i0 < n; i0 += NI*block_size) {
++        float xi[NI];
++        float si[NB][NI];
++#pragma unroll
++        for (int u = 0; u < NI; ++u) {
++            const int  i  = i0 + u*block_size;
++            const bool in = i < n;
+ #pragma unroll
+-        for (int r = 0; r < MAX; ++r) {
+-            if (r < B) {
+-                o += acc[r]*st[r*stack_s1 + i];
++            for (int r = 0; r < NB; ++r) {
++                si[r][u] = in ? st[r*stack_s1 + i] : 0.0f;
++            }
++            xi[u] = in ? xc[i] : 0.0f;
++        }
++#pragma unroll
++        for (int u = 0; u < NI; ++u) {
++            const int i = i0 + u*block_size;
++            if (i < n) {
++                float o = 0.0f;
++#pragma unroll
++                for (int r = 0; r < NB; ++r) {
++                    o += acc[r]*si[r][u];
++                }
++                o += p_cur*xi[u];
++                dst[((int64_t) t*n + i)*Q + q] = o;
+             }
+         }
+-        o += p_cur*xc[i];
+-        dst[((int64_t) t*n + i)*Q + q] = o;
+     }
+ }
+ 
++template <int NB>
++static void depth_mix_launch(const ggml_cuda_kernel_launch_params & params, const float * stack, const float * cur,
++        const float * query, float * dst, const int n, const int Q, const int64_t stack_s1, const int64_t stack_s2,
++        const int64_t cur_s1, const int64_t query_s1, const bool norm_cur, const float eps, const float scale) {
++    ggml_cuda_kernel_launch(depth_mix_f32<256, NB>, params, stack, cur, query, dst, n, Q, stack_s1, stack_s2, cur_s1, query_s1,
++            norm_cur, eps, scale);
++}
++
+ void ggml_cuda_op_depth_mix(ggml_backend_cuda_context & ctx, const ggml_tensor * stack, const ggml_tensor * cur,
+         bool norm_cur, float eps, const ggml_tensor * query, float scale, ggml_tensor * dst) {
+     const int64_t n = cur->ne[0];
+@@ -280,16 +315,38 @@ void ggml_cuda_op_depth_mix(ggml_backend_cuda_context & ctx, const ggml_tensor *
+     GGML_ASSERT(ggml_is_contiguous(dst) && dst->ne[0] == Q && dst->ne[1] == n && dst->ne[2] == T);
+     GGML_ASSERT(T <= 65535 && Q <= 65535);
+ 
++    // the block size is part of the order of the sums (which elements a thread adds up), keep it at 256
+     const int  block_size = 256;
+     const dim3 grid(Q, T, 1);
+ 
+     const ggml_cuda_kernel_launch_params params(grid, dim3(block_size, 1, 1), 0, ctx.stream());
+-    ggml_cuda_kernel_launch(depth_mix_f32<block_size>, params,
+-            (const float *) stack->data, (const float *) cur->data, (const float *) query->data, (float *) dst->data,
+-            (int) n, (int) B, (int) Q,
+-            (int64_t) (stack->nb[1]/sizeof(float)), (int64_t) (stack->nb[2]/sizeof(float)),
+-            (int64_t) (cur->nb[2]/sizeof(float)), (int64_t) (query->nb[1]/sizeof(float)),
+-            norm_cur, eps, scale);
++    const float * s = (const float *) stack->data;
++    const float * c = (const float *) cur->data;
++    const float * qp = (const float *) query->data;
++    float * d = (float *) dst->data;
++    const int64_t s1 = stack->nb[1]/sizeof(float);
++    const int64_t s2 = stack->nb[2]/sizeof(float);
++    const int64_t c1 = cur->nb[2]/sizeof(float);
++    const int64_t q1 = query->nb[1]/sizeof(float);
++    static_assert(GGML_CUDA_DEPTH_MIX_MAX_ROWS == 16, "depth_mix: one case per row count");
++    switch (B) {
++        case  1: depth_mix_launch< 1>(params, s, c, qp, d, (int) n, (int) Q, s1, s2, c1, q1, norm_cur, eps, scale); break;
++        case  2: depth_mix_launch< 2>(params, s, c, qp, d, (int) n, (int) Q, s1, s2, c1, q1, norm_cur, eps, scale); break;
++        case  3: depth_mix_launch< 3>(params, s, c, qp, d, (int) n, (int) Q, s1, s2, c1, q1, norm_cur, eps, scale); break;
++        case  4: depth_mix_launch< 4>(params, s, c, qp, d, (int) n, (int) Q, s1, s2, c1, q1, norm_cur, eps, scale); break;
++        case  5: depth_mix_launch< 5>(params, s, c, qp, d, (int) n, (int) Q, s1, s2, c1, q1, norm_cur, eps, scale); break;
++        case  6: depth_mix_launch< 6>(params, s, c, qp, d, (int) n, (int) Q, s1, s2, c1, q1, norm_cur, eps, scale); break;
++        case  7: depth_mix_launch< 7>(params, s, c, qp, d, (int) n, (int) Q, s1, s2, c1, q1, norm_cur, eps, scale); break;
++        case  8: depth_mix_launch< 8>(params, s, c, qp, d, (int) n, (int) Q, s1, s2, c1, q1, norm_cur, eps, scale); break;
++        case  9: depth_mix_launch< 9>(params, s, c, qp, d, (int) n, (int) Q, s1, s2, c1, q1, norm_cur, eps, scale); break;
++        case 10: depth_mix_launch<10>(params, s, c, qp, d, (int) n, (int) Q, s1, s2, c1, q1, norm_cur, eps, scale); break;
++        case 11: depth_mix_launch<11>(params, s, c, qp, d, (int) n, (int) Q, s1, s2, c1, q1, norm_cur, eps, scale); break;
++        case 12: depth_mix_launch<12>(params, s, c, qp, d, (int) n, (int) Q, s1, s2, c1, q1, norm_cur, eps, scale); break;
++        case 13: depth_mix_launch<13>(params, s, c, qp, d, (int) n, (int) Q, s1, s2, c1, q1, norm_cur, eps, scale); break;
++        case 14: depth_mix_launch<14>(params, s, c, qp, d, (int) n, (int) Q, s1, s2, c1, q1, norm_cur, eps, scale); break;
++        case 15: depth_mix_launch<15>(params, s, c, qp, d, (int) n, (int) Q, s1, s2, c1, q1, norm_cur, eps, scale); break;
++        default: depth_mix_launch<16>(params, s, c, qp, d, (int) n, (int) Q, s1, s2, c1, q1, norm_cur, eps, scale); break;
++    }
+ }
+ 
+ // one block per (rank row, token): the sums of squares of cur and msg and their dot products with the two halves of the row
+@@ -308,6 +365,8 @@ static __global__ void loop_ctrl_down_f32(
+ 
+     ggml_cuda_pdl_sync();
+ 
++    // this kernel is bound by reading w, not by waiting: loading all of a thread's elements first (as depth_mix does) made
++    // it slower, so the loop stays as the compiler unrolls it
+     float2 ss = make_float2(0.0f, 0.0f);
+     float2 dd = make_float2(0.0f, 0.0f);
+     for (int i = tid; i < n; i += block_size) {
+@@ -319,10 +378,21 @@ static __global__ void loop_ctrl_down_f32(
+         dd.y += wr[n + i]*m;
+     }
+ 
+-    __shared__ float2 s_ss[32];
+-    __shared__ float2 s_dd[32];
+-    ss = block_reduce<block_reduce_method::SUM, block_size>(ss, s_ss);
+-    dd = block_reduce<block_reduce_method::SUM, block_size>(dd, s_dd);
++    // the steps of block_reduce<SUM> for both pairs with one barrier: each warp's sums, then the sum of the warps' sums
++    // (lanes past the last warp add zeros, as there)
++    constexpr int NW = block_size/WARP_SIZE;
++    static_assert(block_size > WARP_SIZE && block_size % WARP_SIZE == 0 && NW <= WARP_SIZE, "loop_ctrl_down: block size");
++    const int lane = tid % WARP_SIZE;
++    __shared__ float4 s_red[NW];
++    ss = warp_reduce_sum(ss);
++    dd = warp_reduce_sum(dd);
++    if (lane == 0) {
++        s_red[tid / WARP_SIZE] = make_float4(ss.x, ss.y, dd.x, dd.y);
++    }
++    __syncthreads();
++    const float4 v = lane < NW ? s_red[lane] : make_float4(0.0f, 0.0f, 0.0f, 0.0f);
++    ss = warp_reduce_sum(make_float2(v.x, v.y));
++    dd = warp_reduce_sum(make_float2(v.z, v.w));
+ 
+     if (tid == 0) {
+         gate[t*gate_s1 + r] = rsqrtf(ss.x/n + eps)*dd.x + rsqrtf(ss.y/n + eps)*dd.y;
+@@ -346,19 +416,42 @@ static __global__ void loop_ctrl_up_f32(
+ 
+     const float * gt = gate + t*gate_s1;
+ 
++    // lane 0 reads its cur and msg values now, so the wait for them overlaps the dot products
++    float c = 0.0f;
++    float m = 0.0f;
++    if (lane == 0) {
++        c = cur[t*cur_s1 + i];
++        m = msg[t*msg_s1 + i];
++    }
++
++    // NK elements of the rank per lane at a time (2 covers a rank of 64), loads first, then the sums in the order of k
++    constexpr int NK = 2;
+     float g = 0.0f;
+     float f = 0.0f;
+-    for (int k = lane; k < rank; k += WARP_SIZE) {
+-        const float x = gt[k];
+-        g += wg[i*wg_s1 + k]*x;
+-        f += wf[i*wf_s1 + k]*x;
++    for (int k0 = lane; k0 < rank; k0 += NK*WARP_SIZE) {
++        float x[NK];
++        float a[NK];
++        float b[NK];
++#pragma unroll
++        for (int u = 0; u < NK; ++u) {
++            const int  k  = k0 + u*WARP_SIZE;
++            const bool in = k < rank;
++            x[u] = in ? gt[k]           : 0.0f;
++            a[u] = in ? wg[i*wg_s1 + k] : 0.0f;
++            b[u] = in ? wf[i*wf_s1 + k] : 0.0f;
++        }
++#pragma unroll
++        for (int u = 0; u < NK; ++u) {
++            if (k0 + u*WARP_SIZE < rank) {
++                g += a[u]*x[u];
++                f += b[u]*x[u];
++            }
++        }
+     }
+     g = warp_reduce_sum(g);
+     f = warp_reduce_sum(f);
+ 
+     if (lane == 0) {
+-        const float c = cur[t*cur_s1 + i];
+-        const float m = msg[t*msg_s1 + i];
+         const float a = __fsub_rn(c, __fmul_rn(tanhf(f), c));
+         dst[t*dst_s1 + i] = __fadd_rn(a, __fmul_rn(tanhf(g), m));
+     }
+diff --git a/ggml/src/ggml-cuda/inkling2.cuh b/ggml/src/ggml-cuda/inkling2.cuh
+index dcffe3e60..aff6ac29c 100644
+--- a/ggml/src/ggml-cuda/inkling2.cuh
++++ b/ggml/src/ggml-cuda/inkling2.cuh
+@@ -8,6 +8,10 @@
+ #define GGML_CUDA_SHORT_CONV_MAX_K   8
+ #define GGML_CUDA_DEPTH_MIX_MAX_ROWS 16
+ 
++// elements per thread whose loads the depth mix issues together, before their sums:
++// 9 covers Inkling 2's 2304 channels at 256 threads in one chunk
++#define GGML_CUDA_INKLING2_CHUNK 9
++
+ // the most tokens the fused loop controller handles, larger batches use the matrix multiplications
+ #define GGML_CUDA_LOOP_CTRL_MAX_TOKENS 8
+ 
+-- 
+2.43.0
+
