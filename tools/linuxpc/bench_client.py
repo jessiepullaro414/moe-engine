@@ -4,7 +4,7 @@ python3 bench_client.py PORT PROMPTS.jsonl OUT.json [max_tokens]
 Greedy, one request at a time, through the OpenAI-style chat endpoint (the server applies the
 model's chat template). Reads llama-server's own timings, and the NVMe bytes read meanwhile.
 """
-import json, sys, time, urllib.request
+import hashlib, json, sys, time, urllib.request
 
 port, prompts, out = sys.argv[1], sys.argv[2], sys.argv[3]
 max_tokens = int(sys.argv[4]) if len(sys.argv) > 4 else 512
@@ -36,7 +36,7 @@ for line in open(prompts):
         "id": p["id"], "n_prompt": t.get("prompt_n"), "n_gen": t.get("predicted_n"),
         "prefill_tps": t.get("prompt_per_second"), "gen_tps": t.get("predicted_per_second"),
         "ms_gen": t.get("predicted_ms"), "wall_s": t1 - t0, "nvme_read_mb": (d1 - d0) / 1e6,
-        "text_head": text[:200],
+        "text_head": text[:200], "text_sha": hashlib.sha256(text.encode()).hexdigest()[:12],
     }
     rows.append(row)
     print(f"  {p['id']:24} prompt {row['n_prompt']:5} gen {row['n_gen']:4} {row['gen_tps']:6.1f} t/s gen "

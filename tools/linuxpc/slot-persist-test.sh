@@ -3,9 +3,9 @@
 # settings plus --slot-save-path: thread A reads the ~12.6k-token preamble, the slot is saved, the
 # server restarts and restores it, then thread B (same preamble, new question) is timed and its
 # answer compared with the same request on a fresh server without the restore.
-#   bash slot-persist-test.sh
+#   bash slot-persist-test.sh      (CTX=40960 CTXCP=3 for the service's settings; BIN= another build's bin directory)
 set -uo pipefail
-B=~/moe-bench; bin=~/src/llama.cpp/build/bin
+B=~/moe-bench; bin=${BIN:-~/src/llama.cpp/build/bin}
 M=~/models/inkling-2-mini/Inkling-2-Mini-UD-IQ4_XS.gguf
 E='ffn_(gate_up|down)_exps\.(weight|scale)'
 S=$B/slots; mkdir -p $S; rm -f $S/preamble.bin
@@ -14,8 +14,8 @@ cat ~/src/llama.cpp/docs/build.md ~/src/llama.cpp/README.md > $B/preamble-source
 was_active=0
 if systemctl is-active -q llama-inkling; then was_active=1; sudo systemctl stop llama-inkling; fi
 start() {
-  GGML_OP_OFFLOAD_MIN_BATCH=192 $bin/llama-server -m "$M" --port $port --host 127.0.0.1 -ngl 99 -fa on -c 32768 -np 1 -lv 4 \
-    -b 2048 -ub 1024 -ctk q8_0 -ctv q8_0 --cache-ram 0 -ctxcp 6 -ot "blk\.(6)\.$E=CUDA0" -cmoe --slot-save-path $S/ >> $B/persist.log 2>&1 &
+  GGML_OP_OFFLOAD_MIN_BATCH=192 $bin/llama-server -m "$M" --port $port --host 127.0.0.1 -ngl 99 -fa on -c ${CTX:-32768} -np 1 -lv 4 \
+    -b 2048 -ub 1024 -ctk q8_0 -ctv q8_0 --cache-ram 0 -ctxcp ${CTXCP:-6} -ot "blk\.(6)\.$E=CUDA0" -cmoe --slot-save-path $S/ >> $B/persist.log 2>&1 &
   pid=$!
   for i in $(seq 1 300); do curl -sf localhost:$port/health > /dev/null && break; sleep 1; done
 }

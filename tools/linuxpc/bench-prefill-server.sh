@@ -5,7 +5,7 @@
 #   bash bench-prefill-server.sh NAME [llama-server args...]
 set -uo pipefail
 name=$1; shift
-B=~/moe-bench; bin=~/src/llama.cpp/build/bin
+B=~/moe-bench; bin=${BIN:-~/src/llama.cpp/build/bin}
 M=${MODEL:-~/models/inkling-2-mini/Inkling-2-Mini-UD-IQ4_XS.gguf}
 SRC=${SRC:-~/src/llama.cpp/ggml/src/ggml-backend.cpp}
 SIZES=${SIZES:-1024,2048,4096,7000}

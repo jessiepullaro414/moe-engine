@@ -8,7 +8,7 @@
 #   gpu-kvq8 - the same with an 8-bit KV cache (-ctk q8_0 -ctv q8_0), with KVQ8=1
 # -ub stays at 512: llama-perplexity needs logits for every token, 0.76 MiB each on the GPU.
 set -uo pipefail
-B=~/moe-bench; bin=~/src/llama.cpp/build/bin
+B=~/moe-bench; bin=${BIN:-~/src/llama.cpp/build/bin}
 M=${MODEL:-~/models/inkling-2-mini/Inkling-2-Mini-UD-IQ4_XS.gguf}
 T=$B/kld-text.txt
 # 8 chunks of 1024 tokens of code (C++ and Python from the llama.cpp tree), the second half of each scored

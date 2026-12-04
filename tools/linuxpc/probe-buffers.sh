@@ -7,7 +7,7 @@ M=${MODEL:-~/models/inkling-2-mini/Inkling-2-Mini-UD-IQ4_XS.gguf}
 was_active=0
 if systemctl is-active -q llama-inkling; then was_active=1; sudo systemctl stop llama-inkling; fi
 log=$(mktemp)
-~/src/llama.cpp/build/bin/llama-server -m "$M" --port 8091 --host 127.0.0.1 -ngl 99 -fa on -c ${CTX:-8192} -np 1 -lv 4 "$@" > $log 2>&1 &
+${BIN:-$HOME/src/llama.cpp/build/bin}/llama-server -m "$M" --port 8091 --host 127.0.0.1 -ngl 99 -fa on -c ${CTX:-8192} -np 1 -lv 4 "$@" > $log 2>&1 &
 pid=$!
 for i in $(seq 1 120); do
   grep -q -e 'listening on' -e 'failed to create' -e 'failed to load' -e 'failed to initialize' $log && break
