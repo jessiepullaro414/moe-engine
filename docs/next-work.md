@@ -60,7 +60,15 @@ Say so plainly when a task turns out to have no gain: several earlier ones did, 
 Ordered by value. "Model" is a suggestion: Opus for engine work and diagnosis, Sonnet for measuring,
 housekeeping and writing.
 
-### 1. Re-measure the service as it now runs — Sonnet
+### 1. Re-measure the service as it now runs — done, [phase 15](phase15-service-as-it-runs.md)
+
+Result: everything matches phases 12–14 (prompt reading 146–156 t/s from 12k to 38k tokens, 15.5 t/s
+generation at short context, new thread 0.7 s, follow-ups 1.4–2.4 s, peak VRAM 3,661 MiB). New number:
+generation at ~34k tokens of context is 13.6–13.9 t/s, about 10% under an empty context. Two things left
+open there: the first one or two prompt steps after a fresh start take 8.2–8.7 s against 6.0–6.5 s later,
+and one cold first read ran at 38 t/s against 141 t/s in the other round. Neither was chased.
+
+The brief as it was given:
 
 The service changed five times in two days (40,960 context, three checkpoints, kernel reserves, no
 desktop, read-ahead patch) and was never measured end to end in its final state.
