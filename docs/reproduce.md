@@ -118,7 +118,7 @@ setting in [`llama-inkling.service`](../tools/linuxpc/llama-inkling.service):
 | `-cmoe` | expert weights in system memory (memory-mapped) | 13 GiB of experts don't fit in 4 GB | phase 8 |
 | `-ot 'blk\.(6)\.ffn_(gate_up\|down)_exps\.(weight\|scale)=CUDA0'` | looped layer 6's experts on the GPU | a looped layer's experts are used 3× a token; one fits next to a 32k context | [phase 8](phase8-inkling-linuxpc.md), [phase 11](phase11-copies-and-turns.md) |
 | `-fa on` | flash attention | | |
-| `-c 32768`, `-np 1` | 32k context, one slot | Zed's agent sends ~13k tokens up front | phase 11 |
+| `-c 40960`, `-np 1` | 40,960 tokens of context, one slot | Zed's agent sends ~13k tokens up front and threads fill quickly; the most that leaves ~100 MiB of VRAM spare | phase 11, [phase 14](phase14-ram-headroom.md) |
 | `-ctk q8_0 -ctv q8_0` | 8-bit KV cache | fits 32k in 4 GB; +0.27% perplexity in our KL check | phase 11 |
 | `-b 2048 -ub 1024` | prompts read in 1,024-token batches, experts copied to the GPU (op offload, the default) | ~170 t/s instead of ~44; needs patch 3 | [phase 10](phase10-prompt-reading.md) |
 | `GGML_OP_OFFLOAD_MIN_BATCH=192` (environment) | batches under 192 tokens stay on the CPU | copying every expert costs ~4.6 s however few tokens; break-even ~175 | phase 11 |
@@ -143,7 +143,7 @@ Zed (`settings.json`), with the server's address:
     "api_url": "http://SERVER:8080",
     "auto_discover": false,
     "available_models": [
-      { "name": "inkling-2-mini", "display_name": "Inkling 2 Mini", "max_tokens": 32768,
+      { "name": "inkling-2-mini", "display_name": "Inkling 2 Mini", "max_tokens": 38912,
         "supports_tools": true, "supports_images": false }
     ]
   }
@@ -151,7 +151,9 @@ Zed (`settings.json`), with the server's address:
 "agent": { "default_model": { "provider": "llama.cpp", "model": "inkling-2-mini" } }
 ```
 
-No API key: the server has none. Inkling reasons before it answers, so leave room in `max_tokens`.
+No API key: the server has none. `max_tokens` is the server's context less 2,048, so a thread Zed counts
+as full still leaves room for the reply. Zed compacts threads automatically only for models with 80,000
+tokens or more; below that, type `/compact` before a thread fills, or start a new one. Inkling reasons before it answers, so leave room in `max_tokens`.
 
 ## 7. Checking it
 

@@ -5,7 +5,8 @@
 # thread with the same preamble (an editor agent's instructions and tools) starts from it
 # (docs/phase11-copies-and-turns.md, docs/phase12-generation.md),
 # Prompts are read in 1024-token batches with the experts copied to the GPU (op offload; fits in 4 GB with
-# our scheduler patch, docs/phase10-prompt-reading.md). 32k context for coding agents (Zed's agent sends
+# our scheduler patch, docs/phase10-prompt-reading.md). 40,960 tokens of context (3,665 of ~3,770 MiB of
+# VRAM at peak; 43,008 also ran, 49,152 does not fit) for coding agents (Zed's agent sends
 # ~13k tokens up front): an 8-bit KV cache (+0.27% perplexity) and one looped layer (6) on the GPU,
 # 3.48 GB of VRAM; 15.4 t/s generating, ~155 t/s reading a 12k prompt (docs/phase11-copies-and-turns.md).
 #   sudo cp llama-inkling.service /etc/systemd/system/ && sudo systemctl daemon-reload
@@ -22,7 +23,7 @@ User=base
 Environment=GGML_OP_OFFLOAD_MIN_BATCH=192
 ExecStart=/home/base/src/llama.cpp/build/bin/llama-server \
   -m /home/base/models/inkling-2-mini/Inkling-2-Mini-UD-IQ4_XS.gguf --alias inkling-2-mini \
-  --host 0.0.0.0 --port 8080 -ngl 99 -fa on -c 32768 -np 1 -b 2048 -ub 1024 \
+  --host 0.0.0.0 --port 8080 -ngl 99 -fa on -c 40960 -np 1 -b 2048 -ub 1024 \
   -ctk q8_0 -ctv q8_0 --cache-ram 0 -ctxcp 3 \
   --slot-save-path /home/base/.local/share/llama-inkling/slots/ \
   -ot blk\\.(6)\\.ffn_(gate_up|down)_exps\\.(weight|scale)=CUDA0 -cmoe

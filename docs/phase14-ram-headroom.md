@@ -110,3 +110,21 @@ service (the desktop-stopped benchmark rows above are the closest).
 Not done: a leaner NVFP4 CPU
 kernel, finding why cache prompt steps are slow at long context. Not verified: that `vm.min_free_kbytes`
 stays at 67584 after a reboot (the kernel may raise it again when huge pages initialise).
+
+## Context raised to 40,960
+
+A Zed thread filled the 32,768-token context (prompts of ~32,400 tokens, replies cut off after ~380).
+Zed compacts threads automatically only for models with at least 80,000 tokens of context, which this
+card can't hold. What fits (`probe-buffers.sh` with `CTX=`, then `bench-prefill-server.sh` with a
+near-full prompt, the service's settings):
+
+| `-c` | KV + compute buffers | VRAM at idle | Near-full prompt | Generation | Peak VRAM |
+|---:|---:|---:|---|---:|---:|
+| 32,768 | 714 + 895 MiB | ~3,450 MiB | | | 3,477 MiB |
+| **40,960** | 850 + 943 MiB | 3,603 MiB | 38,491 tokens: 126, 147 t/s | 15.4 t/s | 3,665 MiB |
+| 43,008 | | | 40,499 tokens: 143, 146 t/s | 15.5 t/s | 3,711 MiB |
+| 45,056 | 918 + 967 MiB | 3,695 MiB | not run | | |
+| 49,152 | 986 + 991 MiB | out of memory | | | |
+
+The card reports ~3,770 MiB usable. The service runs `-c 40960` (about 105 MiB spare at peak); Zed's
+`max_tokens` is set 2,048 lower so a full thread still has room for a reply.
