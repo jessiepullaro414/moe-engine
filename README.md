@@ -33,6 +33,8 @@ Two kernel memory settings and fewer checkpoints stopped the laptop paging exper
 generates; llama.cpp's expert cache with misses on the CPU is 12% faster at short context but slower
 for agent work at long context there ([details](docs/phase14-ram-headroom.md)).
 
+**What's left to do**, written as tasks another agent can pick up: [docs/next-work.md](docs/next-work.md).
+
 **To repeat the Inkling setup** (packages, model checksums, build, every setting and why):
 [docs/reproduce.md](docs/reproduce.md).
 

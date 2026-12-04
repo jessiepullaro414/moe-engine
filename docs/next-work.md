@@ -1,0 +1,172 @@
+# Next work: a plan other agents can pick up
+
+Written 2026-12-03, after [phase 14](phase14-ram-headroom.md). Each task below is meant to be handed
+to one agent in its own session. Read "Ground rules" and "The setup" first; they apply to every task.
+
+## Where things stand
+
+Inkling 2 Mini UD-IQ4_XS runs as a service on the target laptop (4 GB GPU, 14 GiB RAM) and the owner
+uses it daily from the Zed editor. Generation ~15 t/s, prompt reading ~150–170 t/s, follow-up turns
+1–4 s, a new agent thread ~1 s, 40,960 tokens of context. The full recipe is
+[reproduce.md](reproduce.md); the history is phases 8–14 in this folder. The big limits are physical
+(RAM bandwidth for generation, the PCIe link for prompt reading), so what is left is small or uncertain.
+Say so plainly when a task turns out to have no gain: several earlier ones did, and that was useful.
+
+## Ground rules
+
+1. **No accuracy loss.** The owner's rule. A change must either leave the arithmetic alone or be checked
+   with the KL scripts (`tools/linuxpc/kld-check.sh`, `kld-cache.sh`, `kld-variants.sh`) against the
+   current setup, with a control run for the noise floor. "Faster but different" is a finding to report,
+   not something to switch on.
+2. **The service is in use.** One slot, one GPU. Before stopping it, check it is idle
+   (`curl -s localhost:8080/slots`, `is_processing`). Every test script here stops the service and
+   starts it again; if you stop it by hand, start it again, and leave `sysctl` values, the desktop
+   target and the service file as you found them unless the task is to change them.
+3. **One agent on the laptop at a time.** Before benchmarking, create `~/moe-bench/agent.lock` with your
+   task name and the time; if one exists and is under two hours old, stop and report. Remove it when done.
+4. **Measure properly.** Warm-up pass before the measured one (`GENREPS=2`). For A/B tests alternate
+   A, B, B, A on fresh servers. Report ranges, not one number; say what you did not measure.
+5. **Write it down.** Results go in a new `docs/phaseNN-*.md` in the style of the others (what was
+   asked, tables, what it says, what wasn't measured). If the service changes, update
+   `tools/linuxpc/llama-inkling.service`, [reproduce.md](reproduce.md) and the README in the same commit.
+6. **This repo is public.** No LAN addresses, hostnames, personal names or emails in files or commit
+   messages. Patches carry the author line the existing ones use.
+7. **Pushing.** Commits to this repo may be pushed. The website (a separate repo) is only pushed when
+   the owner says so; commit there and ask.
+8. **Upstream.** Do not open issues or pull requests on llama.cpp. Preparing them is fine; sending them
+   is the owner's call.
+9. **Never type a password.** The laptop's disk needs a passphrase at boot, at its own keyboard, so
+   anything that needs a reboot needs the owner. Ask before deleting files or downloading anything large.
+
+## The setup
+
+- **Target laptop.** Reached over SSH with a key; the address and user are in the owner's private notes
+  (memory entry "Linux LLM laptop"), not here. Passwordless `sudo` works. Scripts live in `~/moe-bench`
+  (copies of `tools/linuxpc/`), llama.cpp in `~/src/llama.cpp` (release b12865 + five patches, built by
+  `build-native.sh`), a timing build in `~/src/llama.cpp-prof`, models in `~/models/inkling-2-mini`
+  (IQ4_XS, Q2_K_XL, the Q8_K_XL reference, and a 17.5 GB test file that can go).
+- **Dev machine.** Windows with WSL (`Ubuntu-24.04`): llama.cpp trees in `/root/moe-engine/engine-bias`
+  with one branch per patch, each stacked on the one before (`moe-cache-bias`, `moe-cache-loop`,
+  `sched-weight-copies`, `server-anchor-checkpoint`, `sched-weight-prefetch`), an 8 GB GPU, the Q2 file for quick tests.
+- **Gotchas that cost us time.** `pkill -f pattern` inside `ssh '...'` kills its own shell: write
+  `[p]attern`. A backgrounded llama-server ignores SIGINT: stop it with TERM, then KILL. Windows line
+  endings break scripts: `sed -i 's/\r$//'` before copying. Don't build multi-line scripts through
+  nested quoting; write a file and copy it. `sysctl --system` on the laptop resets `vm.swappiness`
+  (use `sysctl -p FILE`). A running server keeps the model's pages mapped, so "cold" tests need it
+  stopped. llama-bench reserves GPU memory the server doesn't, so use the server for memory questions.
+
+## Tasks
+
+Ordered by value. "Model" is a suggestion: Opus for engine work and diagnosis, Sonnet for measuring,
+housekeeping and writing.
+
+### 1. Re-measure the service as it now runs — Sonnet
+
+The service changed five times in two days (40,960 context, three checkpoints, kernel reserves, no
+desktop, read-ahead patch) and was never measured end to end in its final state.
+
+- **Do:** with the service's exact flags, run `bench-prefill-server.sh` (`CTX=40960`,
+  `SIZES=4096,12000,38000`, `GENREPS=2`), `bench-threads.sh` (`ATURNS=8`), `bench-churn.sh` and
+  `LONG=1 bench-churn.sh`, twice each. Add generation speed at 30–38k tokens of context, which nobody
+  has measured (extend `profile-decode.sh` or `bench_longstep_client.py`).
+- **Done when:** one table in a new phase doc gives the current numbers with ranges, and
+  [reproduce.md](reproduce.md)'s "Checking it" table matches them. Flag anything worse than phases 12–14.
+- **Laptop:** yes, ~2 hours.
+
+### 2. Why the expert cache is slow at long context — Opus
+
+The biggest gain left on paper. `--moe-cache-mib 547 --moe-cache-cpu-share 0.99` generates 12% faster
+at short context (17.4 vs 15.5 t/s) with output at noise level, but at 13k context its prompt steps take
+8–16 s against 6.9 s and the gain shrinks to 4–5% ([phase 14](phase14-ram-headroom.md)). We guessed RAM
+pressure and never checked.
+
+- **Do:** reproduce with `CACHE=547:0.99 LONG=1 bench-churn.sh`. Use the timing build
+  (`sched_profile_patch.py`, `profile-prefill.sh`) to split a slow step into weight copies, GPU compute
+  and CPU; watch NVMe reads and `llama_moe_cache` log lines (`copy_experts`, uploads). Test the RAM
+  theory directly (fewer checkpoints, the Q2 file, which fits in RAM with room to spare).
+- **Done when:** the cause is named with evidence, and either a fix (flag, placement or patch) makes the
+  cache win at long context too, or the doc says why it can't on this machine.
+- **Laptop:** yes. **Risk:** may end as "no fix"; that is an acceptable result.
+
+### 3. Prepare the patches for upstream — Sonnet (Opus to review the code)
+
+Five patches are worth offering to llama.cpp: expert biases on the device, looped layers sharing cache
+slots, per-split copies of reused offloaded weights, the first-user-message checkpoint anchor, weight
+read-ahead. A draft for the first exists ([upstream-pr-moe-cache-bias.md](upstream-pr-moe-cache-bias.md)).
+
+- **Do (dev machine only):** rebase each branch on current llama.cpp master, build, run
+  `test-llama-archs` and the server tests that touch checkpoints, and re-measure the headline number of
+  each on the 8 GB GPU with the Q2 file. Write one PR description per patch in `docs/upstream/`:
+  the problem, the fix, the measurements, what was not tested. Follow llama.cpp's CONTRIBUTING file.
+- **Done when:** five rebased branches, five refreshed patch files in `patches/`, five PR texts. Nothing
+  submitted.
+- **Laptop:** no.
+
+### 4. Inkling's looped-layer GPU kernels — Opus
+
+`depth_mix`, `loop_ctrl_up` and `loop_ctrl_down` take ~2.9 ms of each token's ~20 ms on the GPU
+([phase 12](phase12-generation.md)): one block per query per token, sums recomputed in every block.
+
+- **Do:** in `ggml/src/ggml-cuda/inkling2.cu`, restructure without changing the order of the float
+  operations (the file's comments explain what order is kept and why). Check with `test-backend-ops`
+  for those ops and a byte-identical greedy run; profile with `profile-kernels.sh`.
+- **Done when:** a patch with before/after kernel times and identical output, or a note that the
+  kernels are already launch-bound. Expected gain 1–2 ms a token (2–3%).
+- **Laptop:** for the final measurement only.
+
+### 5. A leaner CPU kernel for the 4-bit experts — Opus
+
+The RAM gives 43.6 GB/s to 4 threads and 40.0 to 8; llama.cpp needs all 8 to keep up with the NVFP4
+arithmetic ([phase 14](phase14-ram-headroom.md)). If 5–6 threads could saturate the RAM, generation
+gains up to ~3 ms a token.
+
+- **Do:** profile the NVFP4 `mul_mat_id` path on the CPU with `perf` (installed on the laptop), find
+  where the cycles go on a Tiger Lake CPU (AVX-512, VNNI), and try a faster inner loop. Results must be
+  bit-identical or checked with `kld-check.sh`.
+- **Done when:** t/s at 4, 6 and 8 threads before and after. **Risk:** high effort, small ceiling; stop
+  early if the kernel is already close to one byte per cycle per core.
+
+### 6. After the next reboot — Sonnet, needs the owner
+
+Not verified since the desktop was disabled and the sysctl file added: that `vm.min_free_kbytes` stays
+at 67584 (the kernel may raise it again when huge pages initialise), that `vm.watermark_scale_factor`
+stays at 10, that the service starts and restores its slot, and that the read-ahead rule applies.
+
+- **Do:** when the owner reboots the laptop, check those four things and the service's speed. If
+  `min_free_kbytes` is overridden, find what sets it and fix it in the right place.
+- **Done when:** a short note in [reproduce.md](reproduce.md).
+
+### 7. Zed's compaction with a 40k model — Sonnet, with the owner
+
+Zed compacts threads automatically only above 80,000 tokens of context. Untested here: whether
+`/compact` and "New From Summary" work well with this model near the limit, and what `max_tokens`
+(now the server's context less 2,048) should be so a full thread fails cleanly.
+
+- **Do:** needs Zed's window, so do it with the owner or by reading the server's log while they work.
+  Record prompt sizes before and after `/compact`, how long it takes, and what happens at the limit.
+- **Done when:** a paragraph in [reproduce.md](reproduce.md), section 6.
+
+### 8. Accuracy outside code — Sonnet
+
+Our file is KLD 0.0039 from the original weights on code ([phase 13](phase13-how-close-is-q4.md));
+unsloth reports 0.0109 on their text. Unknown: prose, other languages, long contexts.
+
+- **Do:** `kld-variants.sh` with other texts (English prose, a second programming language, a chat
+  transcript); the script takes the text from `kld-text.txt`, so add a parameter for it.
+- **Done when:** a small table per text type, with the control. **Laptop:** yes, ~20 minutes per text.
+
+### 9. Housekeeping — Sonnet, ask the owner before deleting
+
+On the laptop: the 17.5 GB test file `Inkling-2-Mini-IQ4_XS-L20-23-Q8_0.gguf`, `~/moe-bench/repro-src`,
+Nsight recordings, old logs. In the repo: `tools/linuxpc-get-inkling.sh` (superseded by
+`tools/linuxpc/get-inkling.sh`), `bench-pin.sh` and `moe-pin.c` (kept for reference, unused). The
+website's research articles should get the phase numbers each task produces, in the plain build-log
+voice the existing ones use, and only pushed with the owner's OK.
+
+## Not worth another try
+
+Measured and closed, with the phase that shows it: faster expert copies and pinned staging (11),
+batches of 2,048 (11), an 8-bit KV cache as a speed-up (11), n-gram speculative decoding (12), thread
+counts other than 8 (12), a better 4-bit file (13), huge pages for the model (14), locking experts in
+RAM (9), removing the disk encryption (10), other engines for this model on this card (none support
+both the looped layers and CPU-resident experts).
