@@ -1,0 +1,76 @@
+From e4d3d1a896ba2ac8db978993d0aec832fa7a675e Mon Sep 17 00:00:00 2001
+From: jessie pullaro <jessiepullaro414@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 22:03:58 -0500
+Subject: [PATCH] ggml-backend : read ahead the host weights that the next
+ splits copy
+
+With op offload of memory-mapped weights that do not all fit in RAM (the experts of a MoE model on a small machine), each weight copy stops at every page fault to read from storage in small pieces.
+
+Before a split's copies, call madvise(MADV_WILLNEED) on the host weights of the split two ahead, so the reads overlap the earlier copies. Linux only. It is advice only: the data copied is the same. GGML_SCHED_NO_WEIGHT_PREFETCH turns it off.
+
+Assisted-by: Claude (Opus 5.5, Sonnet 5.5)
+---
+ ggml/src/ggml-backend.cpp | 36 ++++++++++++++++++++++++++++++++++++
+ 1 file changed, 36 insertions(+)
+
+diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
+index 88def1505..e5b5bada8 100644
+--- a/ggml/src/ggml-backend.cpp
++++ b/ggml/src/ggml-backend.cpp
+@@ -29,6 +29,11 @@
+ #include <sys/sysctl.h>
+ #endif
+ 
++#if defined(__linux__)
++#include <sys/mman.h>
++#include <unistd.h>
++#endif
++
+ 
+ // backend buffer type
+ 
+@@ -2280,6 +2285,32 @@ static void ggml_backend_sched_prefetch_inputs(ggml_backend_sched_t sched, int s
+     }
+ }
+ 
++// ask the OS to read ahead the host weights that split split_id will copy: if the weights do not all fit in RAM,
++// each copy otherwise stops at every page fault. The reads then overlap the copies of the splits before
++static void ggml_backend_sched_prefetch_host_weights(ggml_backend_sched_t sched, int split_id) {
++#if defined(__linux__)
++    static const bool disabled = getenv("GGML_SCHED_NO_WEIGHT_PREFETCH") != NULL;
++    static const size_t page = (size_t) sysconf(_SC_PAGESIZE);
++    if (disabled || split_id >= sched->n_splits) {
++        return;
++    }
++    const struct ggml_backend_sched_split * split = &sched->splits[split_id];
++    for (int j = 0; j < split->n_inputs; j++) {
++        struct ggml_tensor * input = split->inputs[j];
++        if (input->data == NULL || !ggml_backend_sched_is_host_weight(input) || !sched->hv_tensor_requires_copy[hash_id(input)]) {
++            continue;
++        }
++        const uintptr_t beg = (uintptr_t) input->data & ~(uintptr_t) (page - 1);
++        const uintptr_t end = (uintptr_t) input->data + ggml_nbytes(input);
++        // advice only: an error (e.g. memory that is not a mapping) changes nothing
++        (void) madvise((void *) beg, end - beg, MADV_WILLNEED);
++    }
++#else
++    GGML_UNUSED(sched);
++    GGML_UNUSED(split_id);
++#endif
++}
++
+ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t sched) {
+     GGML_ASSERT(sched);
+     struct ggml_backend_sched_split * splits = sched->splits;
+@@ -2317,6 +2348,11 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+         // after the copies above, which may read host memory reused by the copies of the next split
+         // before the weights, whose copy callback may queue large uploads
+         ggml_backend_sched_prefetch_inputs(sched, split_id);
++        if (split_id == 0) {
++            ggml_backend_sched_prefetch_host_weights(sched, 0);
++            ggml_backend_sched_prefetch_host_weights(sched, 1);
++        }
++        ggml_backend_sched_prefetch_host_weights(sched, split_id + 2);
+         for (int input_id = 0; input_id < split->n_inputs; input_id++) {
+             struct ggml_tensor * input = split->inputs[input_id];
+             if (ggml_backend_sched_is_host_weight(input) && sched->hv_tensor_requires_copy[hash_id(input)]) {

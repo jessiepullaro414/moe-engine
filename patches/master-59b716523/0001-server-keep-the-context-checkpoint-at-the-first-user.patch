@@ -1,0 +1,136 @@
+From 977bb765475726a8dcb9ee86d75015515d408f72 Mon Sep 17 00:00:00 2001
+From: jessie pullaro <jessiepullaro414@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 22:03:58 -0500
+Subject: [PATCH] server : keep the context checkpoint at the first user
+ message when pruning
+
+For SWA models a request that diverges from the cached prompt can only roll back to a context checkpoint. Agents start every conversation with the same system prompt and tool list, so the checkpoint at the first user message is where a new conversation resumes. When the checkpoint list is full, pruning dropped it in favor of one made n_ubatch + 4 tokens before the end of that prompt.
+
+A checkpoint created at the first user message is now marked as an anchor: the too-close pruning skips it, and the oldest-first eviction takes the oldest checkpoint that is not an anchor.
+
+Assisted-by: Claude (Opus 5.5, Sonnet 5.5)
+---
+ common/chat.h                   |  9 +++++++++
+ common/common.h                 |  4 ++++
+ tools/server/server-context.cpp | 26 ++++++++++++++++++--------
+ 3 files changed, 31 insertions(+), 8 deletions(-)
+
+diff --git a/common/chat.h b/common/chat.h
+index fae6b62ef..c5c9c62a5 100644
+--- a/common/chat.h
++++ b/common/chat.h
+@@ -191,6 +191,15 @@ struct common_chat_msg_spans {
+         return false;
+     }
+ 
++    int32_t first_user_message_pos() const {
++        for (auto it = spans.begin(); it != spans.end(); ++it) {
++            if (it->role == COMMON_CHAT_ROLE_USER) {
++                return (int32_t) it->pos;
++            }
++        }
++        return -1;
++    }
++
+     int32_t last_user_message_pos() const {
+         for (auto it = spans.rbegin(); it != spans.rend(); ++it) {
+             if (it->role == COMMON_CHAT_ROLE_USER) {
+diff --git a/common/common.h b/common/common.h
+index e5f4fb2af..f4b29ecbe 100644
+--- a/common/common.h
++++ b/common/common.h
+@@ -1347,6 +1347,10 @@ struct common_prompt_checkpoint {
+     // (optional) id of the task that created the checkpoint
+     int id_task = -1;
+ 
++    // (optional) created at the start of the first user message: the end of the system prompt and tool
++    // list, where a new conversation with the same instructions diverges. kept when checkpoints are pruned
++    bool anchor = false;
++
+     llama_pos pos_min;
+     llama_pos pos_max;
+ 
+diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
+index d6be6561b..a000180f7 100644
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -2712,7 +2712,8 @@ private:
+     }
+ 
+     // n_tokens_cur: the number of tokens added to the batch for the current slot
+-    void create_checkpoint(server_slot & slot, const int64_t n_tokens_cur, llama_pos pos_min, llama_pos pos_max) {
++    // anchor: the checkpoint is at the start of the first user message (see common_prompt_checkpoint::anchor)
++    void create_checkpoint(server_slot & slot, const int64_t n_tokens_cur, llama_pos pos_min, llama_pos pos_max, bool anchor = false) {
+         const int id_task = slot.task->id;
+ 
+         // evict checkpoints within min-step of a previous checkpoint, unless they were
+@@ -2723,7 +2724,7 @@ private:
+                 slot.prompt.checkpoints.size() + 1 >= (size_t) params_base.n_ctx_checkpoints &&
+                 it != slot.prompt.checkpoints.end(); ) {
+             const auto & cur = **it;
+-            if (cur.id_task != id_task && last >= 0 && cur.n_tokens <= last + params_base.checkpoint_min_step) {
++            if (cur.id_task != id_task && !cur.anchor && last >= 0 && cur.n_tokens <= last + params_base.checkpoint_min_step) {
+                 SLT_TRC(slot, "erasing context checkpoint too close to an earlier one (pos_min = %d, pos_max = %d, n_tokens = %" PRId64 ", size = %.3f MiB)\n",
+                         cur.pos_min, cur.pos_max, cur.n_tokens, (float) cur.size() / 1024 / 1024);
+ 
+@@ -2736,13 +2737,20 @@ private:
+         }
+ 
+         while (slot.prompt.checkpoints.size() >= (size_t) params_base.n_ctx_checkpoints) {
+-            // make room for the new checkpoint, if needed
+-            const auto & cur = *slot.prompt.checkpoints.front();
++            // make room for the new checkpoint, if needed: the oldest one that is not an anchor
++            auto victim = slot.prompt.checkpoints.begin();
++            while (victim != slot.prompt.checkpoints.end() && (*victim)->anchor) {
++                ++victim;
++            }
++            if (victim == slot.prompt.checkpoints.end()) {
++                victim = slot.prompt.checkpoints.begin();
++            }
++            const auto & cur = **victim;
+ 
+             SLT_WRN(slot, "erasing old context checkpoint (pos_min = %d, pos_max = %d, n_tokens = %" PRId64 ", size = %.3f MiB)\n",
+                     cur.pos_min, cur.pos_max, cur.n_tokens, (float) cur.size() / 1024 / 1024);
+ 
+-            slot.prompt.checkpoints.erase(slot.prompt.checkpoints.begin());
++            slot.prompt.checkpoints.erase(victim);
+         }
+ 
+         // replace an existing checkpoint at the same n_tokens instead of appending a duplicate
+@@ -2750,6 +2758,7 @@ private:
+             const int64_t n_tokens_new = slot.prompt.n_tokens() - n_tokens_cur;
+             for (auto it = slot.prompt.checkpoints.begin(); it != slot.prompt.checkpoints.end(); ) {
+                 if ((*it)->n_tokens == n_tokens_new) {
++                    anchor = anchor || (*it)->anchor;
+                     SLT_TRC(slot, "superseding context checkpoint at n_tokens = %" PRId64 "\n", (*it)->n_tokens);
+                     it = slot.prompt.checkpoints.erase(it);
+                 } else {
+@@ -2762,6 +2771,7 @@ private:
+         auto & cur = *ckpt;
+ 
+         cur.id_task = id_task;
++        cur.anchor  = anchor;
+ 
+         // [TAG_CHECKPOINTS_FIX_POS_MIN]
+         // TODO: here we incorrectly deterimne that the saved checkpoint data covers the [pos_min, pos_max] range
+@@ -2776,9 +2786,9 @@ private:
+         slot.prompt.checkpoints.push_back(std::move(ckpt));
+ 
+         SLT_TRC(slot,
+-                "created context checkpoint %d of %d (pos_min = %d, pos_max = %d, n_tokens = %" PRId64 ", size = %.3f MiB)\n",
++                "created context checkpoint %d of %d (pos_min = %d, pos_max = %d, n_tokens = %" PRId64 ", size = %.3f MiB%s)\n",
+                 (int) slot.prompt.checkpoints.size(), params_base.n_ctx_checkpoints, cur.pos_min,
+-                cur.pos_max, cur.n_tokens, (float) cur.size() / 1024 / 1024);
++                cur.pos_max, cur.n_tokens, (float) cur.size() / 1024 / 1024, cur.anchor ? ", anchor" : "");
+     }
+ 
+     // checkpoints are appended to the slot save file, after the llama state payload
+@@ -4565,7 +4575,7 @@ private:
+                     // note: we create the checkpoint before calling llama_decode(), so the current batch is not
+                     //       yet processed and therefore it is not part of the checkpoint.
+                     if (do_checkpoint) {
+-                        create_checkpoint(slot, n_tokens_cur, pos_min, pos_max);
++                        create_checkpoint(slot, n_tokens_cur, pos_min, pos_max, n_tokens_start == spans.first_user_message_pos());
+                     }
+                 }
+ 
