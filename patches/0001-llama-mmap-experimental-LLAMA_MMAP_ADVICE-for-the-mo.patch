@@ -1,0 +1,44 @@
+From 7992f41baf2adbc2db488e5857eefef9c947a350 Mon Sep 17 00:00:00 2001
+From: jessie pullaro <jessiepullaro414@users.noreply.github.com>
+Date: Fri, 4 Dec 2026 05:30:33 -0500
+Subject: [PATCH] llama-mmap : experimental LLAMA_MMAP_ADVICE for the model
+ mapping
+
+Experimental, not adopted (docs/phase16-expert-cache-at-long-context.md). Sets
+madvise(MADV_SEQUENTIAL / MADV_HUGEPAGE / MADV_NORMAL) on the whole model mapping, to test
+whether page faults on evicted expert pages can be made to read more than one page each.
+Sequential: prompt steps 9.7-10.0 s instead of 11-16 s with the MoE cache, but generation
+fell to 7.5-8.2 t/s (40+ GB read per 300 tokens). Hugepage: no change.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/llama-mmap.cpp | 13 +++++++++++++
+ 1 file changed, 13 insertions(+)
+
+diff --git a/src/llama-mmap.cpp b/src/llama-mmap.cpp
+index 02e4ede..5182b75 100644
+--- a/src/llama-mmap.cpp
++++ b/src/llama-mmap.cpp
+@@ -751,6 +751,19 @@ struct llama_mmap::impl {
+             }
+         }
+ 
++#ifdef __linux__
++        // experimental: advice for the whole mapping, e.g. sequential so that a page fault reads ahead even when
++        // the kernel has stopped read-around for this file (mmap_miss), or hugepage for PMD-sized page cache folios
++        if (const char * a = getenv("LLAMA_MMAP_ADVICE"); a != nullptr && *a != '\0') {
++            const int adv = strcmp(a, "sequential") == 0 ? MADV_SEQUENTIAL : strcmp(a, "hugepage") == 0 ? MADV_HUGEPAGE : MADV_NORMAL;
++            if (madvise(addr, file->size(), adv) != 0) {
++                LLAMA_LOG_WARN("warning: madvise(.., %s) failed: %s\n", a, strerror(errno));
++            } else {
++                LLAMA_LOG_INFO("%s: madvise(.., %s) on the whole mapping\n", __func__, a);
++            }
++        }
++#endif
++
+         mapped_fragments.emplace_back(0, file->size());
+     }
+ 
+-- 
+2.53.0
+

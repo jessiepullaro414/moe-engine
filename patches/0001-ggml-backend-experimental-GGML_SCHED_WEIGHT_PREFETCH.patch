@@ -1,0 +1,38 @@
+From a6a344ee771114affdb4fc99ee76da0fb54e1407 Mon Sep 17 00:00:00 2001
+From: jessie pullaro <jessiepullaro414@users.noreply.github.com>
+Date: Fri, 4 Dec 2026 05:30:34 -0500
+Subject: [PATCH] ggml-backend : experimental
+ GGML_SCHED_WEIGHT_PREFETCH_NOW
+
+Experimental, not adopted (docs/phase16-expert-cache-at-long-context.md). With
+GGML_SCHED_WEIGHT_PREFETCH_NOW set, the scheduler also asks for read-ahead
+(madvise(MADV_WILLNEED)) of a split's own host weights just before copying them, on top of
+the read-ahead two splits early. No change to the slow prompt steps with the MoE cache.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ ggml/src/ggml-backend.cpp | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
+index 30ec91c..a847661 100644
+--- a/ggml/src/ggml-backend.cpp
++++ b/ggml/src/ggml-backend.cpp
+@@ -2390,6 +2390,14 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+             ggml_backend_sched_prefetch_host_weights(sched, 1);
+         }
+         ggml_backend_sched_prefetch_host_weights(sched, split_id + 2);
++        {
++            // experimental: read this split's host weights in large requests just before they are copied, in case the
++            // pages read ahead earlier were reclaimed meanwhile (the copy would fault them in one page at a time)
++            static const bool now = getenv("GGML_SCHED_WEIGHT_PREFETCH_NOW") != NULL;
++            if (now) {
++                ggml_backend_sched_prefetch_host_weights(sched, split_id);
++            }
++        }
+         for (int input_id = 0; input_id < split->n_inputs; input_id++) {
+             struct ggml_tensor * input = split->inputs[input_id];
+             if (ggml_backend_sched_is_host_weight(input) && sched->hv_tensor_requires_copy[hash_id(input)]) {
+-- 
+2.53.0
+

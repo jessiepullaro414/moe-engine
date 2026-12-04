@@ -42,15 +42,14 @@ rep("""        bool host_read_pending = false;
         }
         for (int input_id = 0; input_id < split->n_inputs; input_id++) {""")
 
-rep("""        ggml_backend_sched_prefetch_inputs(sched, split_id);
-        for (int input_id = 0; input_id < split->n_inputs; input_id++) {
+# the host-weight copy loop; the read-ahead patch puts its madvise calls between the input prefetch and this loop
+rep("""        for (int input_id = 0; input_id < split->n_inputs; input_id++) {
             struct ggml_tensor * input = split->inputs[input_id];
             if (ggml_backend_sched_is_host_weight(input) && sched->hv_tensor_requires_copy[hash_id(input)]) {
                 ggml_backend_sched_copy_input(sched, split, input_id);
             }
         }
-""", """        ggml_backend_sched_prefetch_inputs(sched, split_id);
-        if (prof) {
+""", """        if (prof) {
             ggml_backend_synchronize(split_backend);
             const int64_t t = ggml_time_us();
             p_in += t - p_t;
