@@ -215,7 +215,19 @@ Nsight recordings, old logs. In the repo: `tools/linuxpc-get-inkling.sh` (supers
 website's research articles should get the phase numbers each task produces, in the plain build-log
 voice the existing ones use, and only pushed with the owner's OK.
 
-### 10. Current llama.cpp master on the laptop — Sonnet to measure, Opus if it needs porting
+### 10. Current llama.cpp master on the laptop — done, [phase 18](phase18-master-on-the-laptop.md)
+
+Result: stay on b12865 for now. Plain master cannot start the service's configuration on the 4 GB card: it
+asks for a 6,780 MiB compute buffer where our per-split copies need 943 MiB. Master plus three of our
+patches (copies, anchor, read-ahead) reads prompts and takes steps exactly as the current build does and
+generates about 2.5% faster (16.0 against 15.6 t/s; 14.2–14.3 against 13.7–13.9 at 34k). KL between the
+builds is at the noise floor; the greedy answers change wording because master sums `depth_mix` in a
+different order. On master the anchor patch matters more than before: without it a new thread re-reads
+12,621 tokens in about 84 s, with it 15 tokens in 0.7 s. Read-ahead showed no effect in any test there.
+The better moment to move is when upstream PR #33256 (the same change as our copies patch) merges; then
+only the anchor patch needs carrying. `tools/linuxpc/build-master.sh` builds any combination.
+
+The brief as it was given:
 
 The service runs release b12865 with five patches. Task 3 found that master has since changed both the
 scheduler's weight copies and the server's checkpoints, and that two of our patches exist as open PRs
