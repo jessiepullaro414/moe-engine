@@ -81,7 +81,19 @@ desktop, read-ahead patch) and was never measured end to end in its final state.
   [reproduce.md](reproduce.md)'s "Checking it" table matches them. Flag anything worse than phases 12–14.
 - **Laptop:** yes, ~2 hours.
 
-### 2. Why the expert cache is slow at long context — Opus
+### 2. Why the expert cache is slow at long context — done, [phase 16](phase16-expert-cache-at-long-context.md)
+
+Result: it is RAM, and no software fix was found. With the cache in place of layer 6 on the GPU the host
+has to hold 13,385 MiB of experts against about 13,300 MiB available; the prompt steps then take
+11.6–16.0 s against 6.7–6.9 s, all of it weight copies stalling on page faults (94k–178k major faults a
+step, 350–655 MB read back from the NVMe). GPU time is unchanged and the cache takes no part in prompt
+batches. Both directions were tested: taking 550 MiB away from the no-cache setup makes it slow the same
+way, and the Q2 file, which fits in RAM, gets +15% generation from the cache with no slow steps. Three
+kernel-advice experiments did not help. The one trade on offer, layer 6 plus a 250 MiB cache at 32,768
+context, gives about 5% generation for 8k tokens of context; not adopted. More RAM would fix it (inferred
+from the Q2 result), which is hardware and so outside this project's rule.
+
+The brief as it was given:
 
 The biggest gain left on paper. `--moe-cache-mib 547 --moe-cache-cpu-share 0.99` generates 12% faster
 at short context (17.4 vs 15.5 t/s) with output at noise level, but at 13k context its prompt steps take
@@ -211,6 +223,6 @@ there. Nobody has run master on the 4 GB card.
 
 Measured and closed, with the phase that shows it: faster expert copies and pinned staging (11),
 batches of 2,048 (11), an 8-bit KV cache as a speed-up (11), n-gram speculative decoding (12), thread
-counts other than 8 (12), a better 4-bit file (13), huge pages for the model (14), locking experts in
+counts other than 8 (12), a better 4-bit file (13), huge pages for the model (14), the expert cache at long context on 14 GiB of RAM (16), locking experts in
 RAM (9), removing the disk encryption (10), other engines for this model on this card (none support
 both the looped layers and CPU-resident experts).
