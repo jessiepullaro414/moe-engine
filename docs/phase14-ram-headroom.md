@@ -103,6 +103,10 @@ generation 14.2–14.7 t/s at 13k context, new thread 0.7 s, B2 3.9 s, one 345-t
 with the desktop stopped in another run; that step has ranged 5.8–27.7 s, so one sample each proves
 nothing).
 
-Not done: disabling the desktop at boot (`systemctl set-default multi-user.target`), a leaner NVFP4 CPU
+Afterwards the owner chose to turn the desktop off: `systemctl set-default multi-user.target` and the
+greeter stopped, `free`'s available figure 13,420 → 13,601 MiB. Not re-benchmarked in that state as the
+service (the desktop-stopped benchmark rows above are the closest).
+
+Not done: a leaner NVFP4 CPU
 kernel, finding why cache prompt steps are slow at long context. Not verified: that `vm.min_free_kbytes`
 stays at 67584 after a reboot (the kernel may raise it again when huge pages initialise).

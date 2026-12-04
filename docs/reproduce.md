@@ -88,6 +88,14 @@ It sets `vm.watermark_scale_factor = 10` (Pop!_OS ships 125) and `vm.min_free_kb
 reads while generating fell from 3–5 GB per benchmark pass to under 1 GB. Don't use `sysctl --system`
 for this on Pop!_OS: it also resets `vm.swappiness` to 10 until the next boot.
 
+Optional, and what we run: no desktop session, since the laptop is only a server. It freed ~180 MiB
+(`free`'s available figure, 13,420 → 13,601 MiB).
+
+```
+sudo systemctl set-default multi-user.target      # undo: sudo systemctl set-default graphical.target
+sudo systemctl stop cosmic-greeter cosmic-greeter-daemon
+```
+
 Nothing else at system level is needed. The 10 GiB memlock limit in
 `/etc/security/limits.d/90-moe-memlock.conf` was only for the `moe-pin` experiment of
 [phase 9](phase9-ram-tier.md), which isn't used.
