@@ -179,3 +179,64 @@ against both trees, the IQ4_XS file).
   ~0.5 쨉s more a launch here, at the cost of extra blocks for prompt batches. Not tried.
 - Faster forms that change the order of the sums (more threads per dot product, float4 loads as upstream
   has, tree sums across blocks): left alone, they would change the rounding.
+
+## On the laptop
+
+2026-12-04, the 4 GB laptop, Inkling 2 Mini UD-IQ4_XS, the service stopped meanwhile and started again after. The "old" build is the service's (b12865 plus the five patches); the "new" one is the same tree built again in a separate directory with the kernel patch on top (`build-native.sh` with `SRC=` set, then `git am` of the patch, as above). The service build was not touched; `logit-hash` was built in a third place against it. Everything below was measured on this machine in one afternoon; the laptop's speed drifts by a few percent over hours (phase 18), so only the A, B, B, A pairs inside it count.
+
+### The same output
+
+`tools/kernels/compare-logits.sh`, IQ4_XS, the service's placement, the 7 prompts of `benchmarks/bench-prompts.jsonl`, 512 greedy tokens each, order old, new, old:
+
+| | Prompts identical | Logits rows bit-identical | Tokens compared |
+|---|---:|---:|---:|
+| old against old | 7 / 7 | 3,584 / 3,584 | 3,584 |
+| **new against old** | **7 / 7** | **3,584 / 3,584** | 3,584 |
+
+(Measured.) Every one of the 201,024-float logits rows of every sampled position is the same bytes with the patch. The generation speeds in these single passes (13.3-15.5 t/s, no warm-up) are not a measurement.
+
+### Kernel times
+
+`tools/kernels/laptop-ab.sh`: Nsight Systems around `llama-bench -n 64` with the service's placement, old, new, new, old, twice (eight fresh processes). Per launch, and per generated token:
+
+| Mean of 4 runs | `depth_mix` 탎 | `loop_ctrl_down` 탎 | `loop_ctrl_up` 탎 | The three, ms/token | All GPU kernels, ms/token |
+|---|---:|---:|---:|---:|---:|
+| old | 10.93 (10.88-10.98) | 8.27 | 8.53 | 2.924 (2.917-2.932) | 19.30 (19.28-19.34) |
+| new | 3.06 (3.05-3.06) | 8.22 | 8.55 | 1.977 (1.976-1.978) | 18.35 (18.34-18.36) |
+
+(Measured; the Q8_0 mat-vec kernel, which the patch does not touch, took 29.1 탎 a launch in all eight runs, so the GPU clock was the same.) `depth_mix` is a third of what it was; the loop controller is unchanged on this card (-0.05 탎 and +0.02 탎 a launch, below what these runs can tell apart; the dev PC saw -0.1 and -0.7 탎). The patch takes **0.95 ms off a generated token's GPU time**, inside the 0.7-1 ms expected above.
+
+### Generation speed through the server
+
+The service's exact flags (`-c 40960 -b 2048 -ub 1024 -ctk q8_0 -ctv q8_0 -ctxcp 3`, layer 6's experts on the GPU, `-cmoe`, `GGML_OP_OFFLOAD_MIN_BATCH=192`), run by `bench-build-set.sh` (`pf` and `lg` parts, `SIZES=12000`): fresh server each, order old, new, new, old, twice. Short context: the 7-prompt benchmark (3,584 generated tokens), a warm-up pass and a measured pass; the table has both passes of all four runs of each build, as the tool prints them (one decimal). About 34k context: one 33,960-token prompt, then 300 generated tokens, three times (the first time reads the prompt, the next two reuse it).
+
+| | Old | New |
+|---|---:|---:|
+| Short context, t/s, 8 passes | 15.0-15.4, mean 15.25 (65.6 ms/token) | 15.2-15.6, mean 15.48 (64.6 ms/token) |
+| About 34k context, t/s, 12 runs | 13.51-13.81, mean 13.73 (72.8 ms/token) | 13.26-14.09, mean 13.94 (71.7 ms/token) |
+| Same, without the two lowest new runs (13.26 on a first run after a cold start, 13.72) | | 13.98-14.09 in the other 10, mean 14.03 (71.3 ms/token) |
+
+(Measured.) The new build is ahead in both: +0.22 t/s (0.95 ms a token) at short context, which is the kernel saving to the hundredth, and +0.2 to +0.3 t/s (1.1-1.4 ms) at 34k. But the ranges overlap at short context (an old pass at 15.4 against a new pass at 15.2), the tool prints one decimal, and the 34k numbers have one low outlier in new. **Whether the server numbers can resolve it: only just.** With four fresh servers per build the new build is ahead in the mean, by the amount the kernel times predict, and we believe it; but a single A/B pair would not show it, and we did not compute a significance test. The kernel times are the sharper measurement. The extra gain at 34k (more than 0.95 ms) is not explained by the kernel times, which were taken at context 0; we did not profile at long context, so it may be noise or a larger `depth_mix` share there. Not measured.
+
+`laptop-ab.sh` also runs llama-bench `-n 128` (5 samples per process, 40 per build): old 9.65-14.91 mean 13.75, new 11.46-15.10 mean 14.28 t/s; dropping the first, slow sample of every process, old 14.36 and new 14.67 (+0.31 t/s). Its placement and thread behaviour differ from the server's (lower absolute numbers), and the first samples are 15-30% low, so we use the server numbers.
+
+### Prompt reading
+
+Same servers, one 12,002-token prompt read twice per server (the first read after a fresh start is cold: the page cache and the first copies, 51-146 t/s, in a different order on every server, old and new alike; the second read is the steady one):
+
+| 12k read, second read, t/s | Old | New |
+|---|---|---|
+| Four servers each | 155.1, 155.0, 154.7, 153.0 | 154.6, 155.7, 155.2, 155.0 |
+
+(Measured.) Nothing got slower: 153.0-155.1 against 154.6-155.7. The kernel's share of a prompt batch is small, as expected.
+
+### Would we adopt it
+
+Yes, on the evidence: the output is bit-identical on the real file (3,584 of 3,584 rows), it takes 0.95 ms off every generated token (about 1.5% of a 65 ms token, 15.25 to 15.48 t/s in the server, a little more at 34k), prompt reading is unchanged, and it is one small patch to one file on top of the five. The gain is small and the risk is the cost of one more patch to carry: it touches only `ggml/src/ggml-cuda/inkling2.cu`, and the repo's note on master (above) says upstream rewrote `depth_mix` with a different summing order, so it applies to b12865 only. Adopting it means adding the patch to `build-native.sh` and rebuilding the service's tree; that was not done here.
+
+### What wasn't measured on the laptop
+
+- Kernel times at long context, and which kernel gives the extra gain at 34k.
+- Anything but the service's flags and the one IQ4_XS file; the Q2 file.
+- Slot restore, checkpoints and churn with the new build (the code they use is not touched).
+- Whether the gain survives a different driver or the next laptop's clock behaviour: one afternoon, one machine.
