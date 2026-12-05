@@ -4,8 +4,8 @@
 question was whether it is worth running there instead of, or beside, Inkling 2 Mini. We downloaded the one
 quantization that can fit, ran it with the service's settings, and gave both models the same 12 small coding
 tasks with tests. Short answer: it is about twice as fast at everything, and on those tasks the 2-bit file
-with thinking on passed 10 of 12 on both runs, in about half an hour for the set, where Inkling needed over
-an hour to pass 7. The service was not changed; it still runs Inkling.
+with thinking on passed 10 of 12 on both runs, in about half an hour for the set. Inkling passed 9 and 8
+and took about 80 minutes each time. The service was not changed; it still runs Inkling.
 
 ## What the file is
 
@@ -138,27 +138,30 @@ temperature 1.0, top-p 0.95, top-k 20).
 
 No temperature sent (`TEMP=default`), two seeds. Measured.
 
-| Task | Qwen4 thinking, seed 1 | Qwen4 thinking, seed 2 | Qwen4 no thinking, seed 1 | Qwen4 no thinking, seed 2 |
-|---|---|---|---|---|
-| intervals | pass | pass | pass | pass |
-| expr | wrong | pass | pass | wrong |
-| ttlcache | pass | pass | pass | wrong |
-| cron | cap | pass | wrong | pass |
-| toposort | pass | pass | pass | pass |
-| roman | pass | pass | wrong | pass |
-| justify | pass | pass | wrong | wrong |
-| diff | pass | pass | pass | pass |
-| base64 | pass | wrong | pass | pass |
-| sudoku | pass | pass | wrong | wrong |
-| csv | pass | wrong | wrong | wrong |
-| utf8 | pass | pass | pass | pass |
-| **passed** | **10 of 12** | **10 of 12** | **7 of 12** | **7 of 12** |
-| seconds for all | 1,818 | 1,774 | 466 | 371 |
-| tokens generated | 47,392 | 46,902 | 10,325 | 9,711 |
+| Task | Inkling, seed 1 | Inkling, seed 2 | Qwen4 thinking, seed 1 | Qwen4 thinking, seed 2 | Qwen4 no thinking, seed 1 | Qwen4 no thinking, seed 2 |
+|---|---|---|---|---|---|---|
+| intervals | pass | pass | pass | pass | pass | pass |
+| expr | cap | wrong | wrong | pass | pass | wrong |
+| ttlcache | pass | pass | pass | pass | pass | wrong |
+| cron | cap | wrong | cap | pass | wrong | pass |
+| toposort | pass | pass | pass | pass | pass | pass |
+| roman | pass | pass | pass | pass | wrong | pass |
+| justify | pass | pass | pass | pass | wrong | wrong |
+| diff | pass | pass | pass | pass | pass | pass |
+| base64 | pass | pass | pass | wrong | pass | pass |
+| sudoku | pass | wrong | pass | pass | wrong | wrong |
+| csv | cap | cap | pass | wrong | wrong | wrong |
+| utf8 | pass | pass | pass | pass | pass | pass |
+| **passed** | **9 of 12** | **8 of 12** | **10 of 12** | **10 of 12** | **7 of 12** | **7 of 12** |
+| seconds for all | 4,975 | 4,690 | 1,818 | 1,774 | 466 | 371 |
+| tokens generated | 73,512 | 68,176 | 47,392 | 46,902 | 10,325 | 9,711 |
 
-Inkling's two passes with its own sampling were still running when this was written (they take hours: see
-below). Its first hard task, the expression parser, used all 16,000 tokens, 18 minutes, on reasoning that
-did not loop and never reached an answer. The table will be added here.
+With its own sampling Inkling stopped looping: none of its seven misses ends on a repeated line. Four of
+them ran into the 16,000-token limit, 18 minutes each. In two of those (cron in seed 1, CSV in seed 2) it
+was still reasoning. In the other two (the parser and CSV in seed 1) the reasoning had finished and the
+limit cut the answer off partway through the code, so a larger limit might have passed them; we did not
+try one. The same three tasks account for six of its seven misses: the parser, cron and CSV failed on both
+seeds.
 
 What we take from it:
 
@@ -168,8 +171,13 @@ What we take from it:
   12 we cannot say.
 - **Its thinking is worth its time.** Without it the same file passes 7 or 8, in a quarter of the time. The
   wrong answers there are the ones that need care: the parser, Sudoku that must be fast, CSV's error cases.
-- **Speed decides how much thinking fits.** A 12-task pass with thinking is about 47,000 tokens for Qwen4:
-  30 minutes at its 26 t/s. Inkling at 15 t/s spends longer than that on fewer answers.
+- **On passes the two are close.** 20 of 24 for Qwen4 with thinking against 17 of 24 for Inkling is a gap
+  of three answers, and 12 tasks on two seeds cannot tell that from luck. What the check does say is that
+  the 2-bit file is not behind the 4-bit one here.
+- **On time they are not close.** Inkling reasons for longer (68,000 to 74,000 tokens a pass against
+  47,000) and writes them more slowly (14.5 to 14.8 t/s against 26), so a pass takes it 78 to 83 minutes
+  where Qwen4 takes 30. Its slowest answers are the ones it then fails: the four that hit the limit took
+  73 of the 161 minutes.
 
 This is 12 tasks, single functions with no files or tools around them, two seeds at most. It says nothing
 about how either model does as an agent in an editor, which is what the laptop is for.
@@ -183,8 +191,7 @@ about how either model does as an agent in an editor, which is what the laptop i
   phases 12 and 15). The recurrent layers keep state that checkpoints must hold: 63 MiB a checkpoint here.
 - How far the 2-bit file is from the original weights.
 - Cold start, and whether the two can share the machine (they cannot share the RAM at the same time).
-- Thinking with the sampling settings unsloth recommends (temperature 1.0, top-p 0.95, top-k 20) instead of
-  greedy.
+- A token limit above 16,000 for the two Inkling answers that were cut off while being written.
 
 ## To repeat
 
@@ -195,5 +202,6 @@ sudo systemctl stop llama-inkling
 CTX=40960 SIZES=12000,38000 LONGGEN=34000 bash ~/moe-bench/bench-qwen4.sh svc1 \
   -b 2048 -ub 1024 -ctk q8_0 -ctv q8_0 --cache-ram 0 -ctxcp 3 \
   -ot 'blk\.(0)\.ffn_(gate|up|down)_exps\.weight=CUDA0'
-bash ~/moe-bench/qwen4-codecheck-chain.sh           # the 12 tasks on Qwen4 twice, then on the service
+bash ~/moe-bench/qwen4-codecheck-chain.sh           # the 12 tasks, greedy: Qwen4 twice, then the service
+TEMP=default SEEDS="1 2" TOK=16000 TAG=sampled bash ~/moe-bench/qwen4-codecheck-chain.sh   # about 4 hours
 ```

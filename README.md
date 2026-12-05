@@ -47,7 +47,8 @@ C++: 0.0009–0.0019 KL divergence above rounding noise ([details](docs/phase19-
 
 Qwen4-35B-A3B at 2 bits fits the same laptop with unpatched llama.cpp and one layer of experts on the GPU:
 28.4 tokens/s (23.5 at 34k), prompts read at about 400 tokens/s, and 10 of 12 small coding tasks passed with
-its thinking on ([details](docs/phase20-qwen4-on-the-laptop.md)). The service still runs Inkling.
+its thinking on, in 30 minutes for the set; Inkling passed 9 and 8 of the same 12 in about 80 minutes
+([details](docs/phase20-qwen4-on-the-laptop.md)). The service still runs Inkling.
 
 **What's left to do**, written as tasks another agent can pick up: [docs/next-work.md](docs/next-work.md).
 
