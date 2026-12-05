@@ -5,10 +5,12 @@
 # context checkpoint at the end of an agent's instructions and tools, so a new thread starts in under a
 # second instead of re-reading them (docs/phase21-qwen4-as-a-service.md). The two do not fit in memory together:
 # starting one stops the other (Conflicts=, and After= so the stop finishes before the start).
-# Settings from docs/phase20-qwen4-on-the-laptop.md: the experts memory-mapped in host RAM (-cmoe) except
-# layer 0's, which go to the GPU so the rest fits in the page cache; the 11.5 GB n-gram table read from the
-# SSD row by row (--lazy-mode on); the rest is the Inkling service's line (40,960 tokens of context, 8-bit
-# KV cache, 1024-token prompt batches, in-RAM prompt cache off, 3 context checkpoints).
+# Settings from docs/phase20-qwen4-on-the-laptop.md and phase21-qwen4-as-a-service.md: every expert
+# memory-mapped in host RAM (-cmoe); the 11.5 GB n-gram table read from the SSD row by row (--lazy-mode on);
+# 81,920 tokens of context so the editor's auto-compaction can run (Zed 1.30 compacts only models with a
+# window of 80,000 or more). That context fits in 4 GB only with 512-token prompt batches and no expert layer
+# on the GPU: peak 3,751 MiB, prompts read at ~250 t/s instead of ~400, generation unchanged (28.4 t/s short,
+# 19.3 at 74k). 8-bit KV cache, in-RAM prompt cache off, 3 context checkpoints, as in the Inkling service.
 #   sudo cp llama-qwen4.service /etc/systemd/system/ && sudo systemctl daemon-reload
 #   sudo systemctl start llama-qwen4        (tools/linuxpc/llm-switch.sh qwen4)
 [Unit]
@@ -21,10 +23,10 @@ Conflicts=llama-inkling.service
 User=base
 ExecStart=/home/base/src-master/m3/build/bin/llama-server \
   -m /home/base/models/qwen4-35b-a3b/Qwen4-35B-A3B-UD-Q2_K_XL-00001-of-00002.gguf --alias qwen4-35b-a3b \
-  --host 0.0.0.0 --port 8080 -ngl 99 -fa on -c 40960 -np 1 -b 2048 -ub 1024 \
+  --host 0.0.0.0 --port 8080 -ngl 99 -fa on -c 81920 -np 1 -b 2048 -ub 512 \
   -ctk q8_0 -ctv q8_0 --cache-ram 0 -ctxcp 3 --load-mode mmap --lazy-mode on \
   --slot-save-path /home/base/.local/share/llama-qwen4/slots/ \
-  -ot per_layer_token_embd=CPU,blk\.(0)\.ffn_(gate|up|down)_exps\.weight=CUDA0 -cmoe
+  -ot per_layer_token_embd=CPU -cmoe
 # keep the slot (conversation cache and checkpoints) across restarts and switches
 ExecStartPost=/home/base/moe-bench/llama-inkling-slot.sh restore /home/base/.local/share/llama-qwen4/slots
 ExecStop=/home/base/moe-bench/llama-inkling-slot.sh save /home/base/.local/share/llama-qwen4/slots

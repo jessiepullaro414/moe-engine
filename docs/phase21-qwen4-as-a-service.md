@@ -16,7 +16,7 @@ one port and a command to switch between them. Inkling is still the one that sta
   [`llama-inkling-slot.sh`](../tools/linuxpc/llama-inkling-slot.sh), which now takes the directory as a
   second argument.
 
-The server line is phase 20's with the service's extras:
+The server line was first phase 20's with the service's extras:
 
 ```
 llama-server -m Qwen4-35B-A3B-UD-Q2_K_XL-00001-of-00002.gguf --alias qwen4-35b-a3b \
@@ -25,6 +25,10 @@ llama-server -m Qwen4-35B-A3B-UD-Q2_K_XL-00001-of-00002.gguf --alias qwen4-35b-a
   --slot-save-path ~/.local/share/llama-qwen4/slots/ \
   -ot 'per_layer_token_embd=CPU,blk\.(0)\.ffn_(gate|up|down)_exps\.weight=CUDA0' -cmoe
 ```
+
+Later the same day it became `-c 81920 -ub 512` with no expert layer on the GPU, so that the editor's
+auto-compaction can run; see [81,920 tokens](#81920-tokens-so-the-editor-can-compact) below. The
+measurements in the next sections were taken with the line above.
 
 One correction to phase 20's line: llama.cpp master uses only the last `-ot` when there are several and
 says so in a warning we had not read. The two overrides are now one comma-separated argument. Nothing
@@ -107,12 +111,68 @@ card, measured:
 
 It is off, and on 4 GB it will stay off unless the context shrinks.
 
+## 81,920 tokens, so the editor can compact
+
+The first real thread in Zed hit the 40,960-token limit after 8 minutes: from 10k to 38.5k tokens, most of
+it file contents coming back from tools, 3,500 to 6,000 tokens at a time. The next request was 41,133
+tokens and the server refused it. Zed has automatic compaction and the settings had it at 60%, but it
+never ran. Zed 1.30.2's source says why (`crates/agent/src/thread.rs`, `MIN_COMPACTION_CONTEXT_WINDOW`): it
+compacts automatically only for models whose window is at least 80,000 tokens. The same file explains the
+"Compaction produced an empty summary" errors in the editor's log on December 1 to 3: each was a manual
+`/compact` on a thread already at the server's limit, so the model had no room left to write the summary,
+and Zed keeps only the reply's text, not its reasoning.
+
+So the server needs at least 80,000 tokens of context and the editor entry `max_tokens` of 80,000. The KV
+cache is 13 KB a token (10 attention layers; the recurrent layers' 63 MiB does not grow), so 81,920 tokens
+is 531 MiB more than 40,960. Measured, all three at `-c 81920` with the 8-bit cache
+([`qwen4-ctx-set.sh`](../tools/linuxpc/qwen4-ctx-set.sh)):
+
+| Placement | Result |
+|---|---|
+| 1024-token prompt batches, no experts on the GPU | does not start: the compute buffer needs 653 MiB |
+| **512-token batches, no experts on the GPU** | **runs, peak 3,751 MiB** of ~3,770 |
+| 512-token batches, layer 0's `ffn_down` experts on the GPU (106 MiB) | does not start |
+
+What the second costs against the 40,960-token service, measured:
+
+| | 40,960, 1024 batches, layer 0 on the GPU | 81,920, 512 batches, no experts on the GPU |
+|---|---:|---:|
+| Generation, short context (second pass) | 28.4–28.6 t/s | 28.4 t/s |
+| Read from the NVMe in that pass | 14–59 MB | 42 MB |
+| Reading a 12k-token prompt | 399–403 t/s | 250–252 t/s |
+| Reading a 76k-token prompt | does not fit | 239 t/s, 317 s |
+| Generation with 74k tokens in the context | does not fit | 19.2–19.4 t/s |
+| Peak VRAM | 3,545 MiB | 3,751 MiB |
+
+Generation is unchanged; with the larger context the page cache holds layer 0's experts as well (42 MB read
+back per pass, not the 2.8 GB of phase 20's no-experts row at 8,192, whose second pass came after a cold
+first one). Prompt reading is 37% slower, which is the smaller batches: phase 20 read at 393–403 t/s with
+no experts on the GPU and 1024-token batches. A 6,000-token file read now takes about 24 s instead of 15.
+The owner chose this over the alternative, keeping 40,960 and telling the editor the window is 80,000 with
+compaction at about 25,000 tokens, which would have compacted every ~15,000 tokens of work and made the
+editor's context meter wrong.
+
+The editor entry now says `"max_tokens": 80000` and the 60% threshold compacts at 48,000 tokens, which
+leaves ~30,000 for the compaction itself. [`compaction_check.py`](../tools/linuxpc/compaction_check.py)
+sends Zed's own compaction request (the thread with its tools, `tool_choice` none, no token limit, Zed's
+prompt last) for a 53k-token agent thread made of 12 file reads. Measured, once: the 52,974 tokens read at
+217 t/s, then 1,033 tokens of reply at 21.0 t/s (470 characters of reasoning, a 3,611-character summary),
+294 s in all, peak VRAM 3,751 MiB. The summary was a usable handoff (it noticed that the files it was given
+did not match the task).
+
+On the new settings the two-file check of `toolcall_check.py` passed in 6 of 7 runs (the other two checks
+passed in the one run where we printed them). In the seventh, the model read both files correctly and then
+multiplied 37 x 1024 x 1024 wrong (39,845,888). That is sampled output at the GGUF's temperature 1.0, and
+the smaller batches also change rounding a little; 7 runs cannot tell those apart.
+
+Inkling stays at 40,960 tokens: 49,152 did not fit ([phase 11](phase11-copies-and-turns.md)), so with
+Inkling loaded the editor still does not compact by itself.
+
 ## Not measured
 
 - A day of real use from the editor, which is the reason for the second service. Nothing here says how
   Qwen4's 2-bit file holds up over a long agent session against Inkling's 4-bit one.
-- Long threads near the 40,960-token limit as a service (phase 20 read 38k tokens and generated at 34k on
-  the bare server, plain build).
+- A whole day in the editor at 81,920 tokens, and how a thread does after two or three compactions.
 - Sleep and wake, and a cold boot into Qwen4 (it is not the boot default).
 - A smaller context that would leave room for speculative decoding.
 
@@ -122,10 +182,11 @@ It is off, and on 4 GB it will stay off unless the context shrinks.
 bash ~/moe-bench/get-qwen4.sh                                 # the model, 27.7 GB
 bash ~/moe-bench/build-master.sh m3 copies anchor readahead   # ~/src-master/m3/build/bin
 mkdir -p ~/.local/share/llama-qwen4/slots
-cp tools/linuxpc/{llama-inkling-slot.sh,llm-switch.sh,toolcall_check.py} ~/moe-bench/
+cp tools/linuxpc/{llama-inkling-slot.sh,llm-switch.sh,toolcall_check.py,compaction_check.py} ~/moe-bench/
 sudo cp tools/linuxpc/llama-qwen4.service /etc/systemd/system/ && sudo systemctl daemon-reload
 bash ~/moe-bench/llm-switch.sh qwen4                          # stops Inkling, starts Qwen4
 python3 ~/moe-bench/toolcall_check.py 8080
+python3 ~/moe-bench/compaction_check.py 8080 ~/moe-bench/long-source.cpp 50000
 python3 ~/moe-bench/bench_threads_client.py 8080 ~/moe-bench/preamble-source.md /tmp/threads.json 3
 bash ~/moe-bench/llm-switch.sh inkling                        # back
 ```
@@ -138,4 +199,5 @@ for b in plain m3; do
     -b 2048 -ub 1024 -ctk q8_0 -ctv q8_0 --cache-ram 0 -ctxcp 3 \
     -ot 'blk\.(0)\.ffn_(gate|up|down)_exps\.weight=CUDA0'
 done
+bash ~/moe-bench/qwen4-ctx-set.sh     # the three placements at 81,920 tokens
 ```

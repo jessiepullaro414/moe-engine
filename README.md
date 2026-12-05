@@ -50,7 +50,9 @@ Qwen4-35B-A3B at 2 bits fits the same laptop with unpatched llama.cpp and one la
 its thinking on, in 30 minutes for the set; Inkling passed 9 and 8 of the same 12 in about 80 minutes
 ([details](docs/phase20-qwen4-on-the-laptop.md)). It is now a second service on the same port,
 switched with one command; new threads start in 0.4 s, tool calls work, and the saved conversation survives
-restarts and switches ([details](docs/phase21-qwen4-as-a-service.md)). Inkling is still what starts at boot.
+restarts and switches. It runs with 81,920 tokens of context so the editor can compact long threads by
+itself, at the cost of slower prompt reading (~250 tokens/s)
+([details](docs/phase21-qwen4-as-a-service.md)). Inkling is still what starts at boot.
 
 **What's left to do**, written as tasks another agent can pick up: [docs/next-work.md](docs/next-work.md).
 

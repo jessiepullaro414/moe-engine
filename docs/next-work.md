@@ -266,9 +266,11 @@ tasks with thinking on. Nothing about it as a service has been measured.
 - **Done 2026-12-05** ([phase 21](phase21-qwen4-as-a-service.md)): `llama-qwen4.service` on the `m3` build
   (plain master re-reads the preamble for each new thread, 30 s; with the anchor patch 0.4 s),
   `llm-switch.sh qwen4|inkling`, its own saved slot, tool calls pass. `--spec-type draft-mtp` does not fit
-  in 4 GB. Inkling is still the boot default.
+  in 4 GB. Inkling is still the boot default. Same day: `-c 81920 -ub 512`, no experts on the GPU, so Zed's
+  auto-compaction runs (it needs a window of 80,000 or more); prompts read at ~250 t/s instead of ~400.
 - **Left:** the owner uses it from the editor for a day and decides which model is the default
-  (`llm-switch.sh qwen4 boot`). Long threads near the context limit on the service. `~/src-master/m3` is now
+  (`llm-switch.sh qwen4 boot`). How threads do after several compactions. A way back to ~400 t/s prompt
+  reading at 81,920 tokens (the compute buffer at 1024-token batches is what does not fit). `~/src-master/m3` is now
   in use: do not delete it in the housekeeping task.
 - **Done when:** the unit file, a reproduce section, and the phase 15 table for Qwen4.
 - **Laptop:** yes.
