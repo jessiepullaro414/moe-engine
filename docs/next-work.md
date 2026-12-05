@@ -252,7 +252,7 @@ there. Nobody has run master on the 4 GB card.
   their place on master. Do not switch the service; recommend.
 - **Laptop:** yes, 3–4 hours.
 
-### 11. Qwen4-35B-A3B as the service — the owner decides; then Sonnet
+### 11. Qwen4-35B-A3B as the service — set up 2026-12-05, phase 21; a day of real use is left
 
 [Phase 20](phase20-qwen4-on-the-laptop.md): the 2-bit Qwen4 file runs on the laptop at about twice
 Inkling's speed (28.4 t/s, prompts at ~400 t/s) with plain llama.cpp master, and passed 10 of 12 small coding
@@ -263,6 +263,13 @@ tasks with thinking on. Nothing about it as a service has been measured.
   threads and follow-up turns (master without our anchor patch re-read a whole thread for Inkling, phase
   18; `m3` has the patch), the slot saved across restarts, checkpoints with the recurrent layers' state,
   tool calls from the editor, `--spec-type draft-mtp`.
+- **Done 2026-12-05** ([phase 21](phase21-qwen4-as-a-service.md)): `llama-qwen4.service` on the `m3` build
+  (plain master re-reads the preamble for each new thread, 30 s; with the anchor patch 0.4 s),
+  `llm-switch.sh qwen4|inkling`, its own saved slot, tool calls pass. `--spec-type draft-mtp` does not fit
+  in 4 GB. Inkling is still the boot default.
+- **Left:** the owner uses it from the editor for a day and decides which model is the default
+  (`llm-switch.sh qwen4 boot`). Long threads near the context limit on the service. `~/src-master/m3` is now
+  in use: do not delete it in the housekeeping task.
 - **Done when:** the unit file, a reproduce section, and the phase 15 table for Qwen4.
 - **Laptop:** yes.
 

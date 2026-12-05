@@ -184,11 +184,11 @@ about how either model does as an agent in an editor, which is what the laptop i
 
 ## Not measured
 
-- Qwen4 as the service: a day of real use from the editor, tool calls, long threads.
-- Its speculative decoding (`--spec-type draft-mtp`), which unsloth recommends and which uses the last
-  block; that block's experts would add 319 MiB to the RAM.
-- New threads, follow-up turns, context checkpoints and the slot saved across restarts (the benchmarks of
-  phases 12 and 15). The recurrent layers keep state that checkpoints must hold: 63 MiB a checkpoint here.
+[Phase 21](phase21-qwen4-as-a-service.md) has since set Qwen4 up as a second service and measured new
+threads, follow-up turns, checkpoints, the saved slot, tool calls and speculative decoding (which does not
+fit in 4 GB). Still open after it:
+
+- A day of real use from the editor.
 - How far the 2-bit file is from the original weights.
 - Cold start, and whether the two can share the machine (they cannot share the RAM at the same time).
 - A token limit above 16,000 for the two Inkling answers that were cut off while being written.

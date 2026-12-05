@@ -156,6 +156,38 @@ No API key: the server has none. `max_tokens` is the server's context less 2,048
 as full still leaves room for the reply. Zed compacts threads automatically only for models with 80,000
 tokens or more; below that, type `/compact` before a thread fills, or start a new one. Inkling reasons before it answers, so leave room in `max_tokens`.
 
+## 6b. A second model on the same port: Qwen4-35B-A3B
+
+Optional. The 2-bit Qwen4 file runs on the same laptop at about twice Inkling's speed
+([phase 20](phase20-qwen4-on-the-laptop.md)) and is set up as a second service that takes Inkling's place
+while it runs ([phase 21](phase21-qwen4-as-a-service.md)). Only one of the two fits in memory.
+
+```bash
+bash ~/moe-bench/get-qwen4.sh                                 # 27.7 GB from unsloth/Qwen4-35B-A3B-GGUF, checks both SHA-256s
+bash ~/moe-bench/build-master.sh m3 copies anchor readahead   # llama.cpp master 59b716523 + three of our patches
+mkdir -p ~/.local/share/llama-qwen4/slots
+cp tools/linuxpc/llm-switch.sh ~/moe-bench/ && chmod +x ~/moe-bench/llm-switch.sh
+sudo cp tools/linuxpc/llama-qwen4.service /etc/systemd/system/ && sudo systemctl daemon-reload
+bash ~/moe-bench/llm-switch.sh qwen4       # stops Inkling, starts Qwen4, about 10 s
+bash ~/moe-bench/llm-switch.sh inkling     # back
+bash ~/moe-bench/llm-switch.sh             # which one is running and which starts at boot
+```
+
+| Setting in [`llama-qwen4.service`](../tools/linuxpc/llama-qwen4.service) | Why | Measured in |
+|---|---|---|
+| the `m3` build, not the Inkling service's | Qwen4 needs llama.cpp master; the anchor patch makes a new thread start in 0.4 s instead of re-reading the preamble (30 s) | phase 21 |
+| `--load-mode mmap --lazy-mode on`, `per_layer_token_embd=CPU` | the 11.5 GB n-gram table is read from the SSD row by row and never loaded | phase 20 |
+| `blk\.(0)\.ffn_(gate\|up\|down)_exps\.weight=CUDA0` before `-cmoe` | one layer of experts on the GPU: with none the laptop pages (15% slower), two do not fit at this context | phase 20 |
+| both overrides in one comma-separated `-ot` | master uses only the last `-ot` | phase 21 |
+| `Conflicts=` and `After=llama-inkling.service` | starting one service stops the other first | phase 21 |
+| its own `--slot-save-path` | each model keeps its conversation across restarts and switches | phase 21 |
+| no `--spec-type draft-mtp` | 280 MiB short of VRAM, or out of memory after two answers | phase 21 |
+
+The rest (`-c 40960`, the 8-bit KV cache, batches, `--cache-ram 0`, `-ctxcp 3`) is the Inkling service's.
+In the editor, add a second model entry (`"name": "qwen4-35b-a3b"`) beside Inkling's with the same numbers.
+The server answers with whichever model is loaded whatever name the request carries, so the entry only
+decides what the editor shows. Check it with `python3 ~/moe-bench/toolcall_check.py 8080`.
+
 ## 7. Checking it
 
 | Check | Script (in `tools/linuxpc/`) | What we got |

@@ -2,10 +2,14 @@
 # Runs Qwen4-35B-A3B UD-Q2_K_XL on the laptop with a llama.cpp master build (build-master.sh) and the
 # 7 coding prompts. The experts stay in host memory (-cmoe), the n-gram table is read from the SSD row by row.
 #   bash bench-qwen4.sh NAME [llama-server args...]
-# Extra -ot entries go before -cmoe, so experts named there win. The caller stops the service and holds ~/moe-bench/agent.lock. Results: ~/moe-bench/qwen4/NAME.*
+# Extra -ot entries go before -cmoe, so experts named there win. Master uses only the last -ot given, so an
+# extra one replaces the per_layer_token_embd=CPU below; with --lazy-mode on that changes nothing we measured.
+# The caller stops the service and holds ~/moe-bench/agent.lock. Results: ~/moe-bench/qwen4/NAME.*
 # BIN= build's bin directory, CTX= context (8192), PASSES= bench passes (2, the last is the number),
 # SIZES=4096,12000 adds prompt-reading runs, LONGGEN=34000 generation at that context,
 # DROP=1 drops the page cache first, TOK= tokens per answer (512), KEEP=1 leaves the server running.
+# THREADS=5 adds two agent threads sharing a 12k-token preamble (bench_threads_client.py), 5 turns in the
+# first before the second starts, and prints what the server did with its context checkpoints.
 set -uo pipefail
 name=$1; shift
 B=~/moe-bench/qwen4; mkdir -p $B
@@ -39,6 +43,10 @@ if [ -n "${SIZES:-}" ]; then   # prompt reading: each size read twice, cache off
 fi
 if [ -n "${LONGGEN:-}" ]; then # generation with LONGGEN tokens already in the context, 3 runs of 300 tokens
   python3 ~/moe-bench/bench_longgen_client.py $port ${SRC:-~/moe-bench/long-source.cpp} $B/$name.longgen.json $LONGGEN 3 300
+fi
+if [ -n "${THREADS:-}" ]; then
+  python3 -I ~/moe-bench/bench_threads_client.py $port ~/moe-bench/preamble-source.md $B/$name.threads.json $THREADS | grep -v answer
+  grep -h -o -E 'forcing full prompt re-processing|restored context checkpoint \(pos_min = [0-9]+|created context checkpoint [0-9]+ of [0-9]+ \(pos_min = [0-9]+[^)]*, anchor' $B/$name.log | sed -E 's/pos_min = ([0-9]+).*anchor/pos_min = \1, anchor/' | sort | uniq -c | sed 's/^/  /'
 fi
 flt1=$(awk '{print $12}' /proc/$pid/stat)
 echo "  major faults during the passes: $((flt1 - flt0)); peak RSS $(grep VmHWM /proc/$pid/status | awk '{printf "%.2f GiB", $2/1024/1024}'); MemAvailable $(awk '/MemAvailable/{printf "%d MiB", $2/1024}' /proc/meminfo); peak VRAM $(sort -n $B/$name.vram | tail -1) MiB"
