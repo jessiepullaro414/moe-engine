@@ -33,6 +33,18 @@ Two kernel memory settings and fewer checkpoints stopped the laptop paging exper
 generates; llama.cpp's expert cache with misses on the CPU is 12% faster at short context but slower
 for agent work at long context there ([details](docs/phase14-ram-headroom.md)).
 
+Re-measured end to end, the service reads prompts at 146–156 tokens/s and generates at 15.5 tokens/s
+with a short context and 13.6–13.9 at 34k ([details](docs/phase15-service-as-it-runs.md)). The expert
+cache is slow at long context because the laptop has about 550 MiB too little RAM for it, and nothing in
+software got that back ([details](docs/phase16-expert-cache-at-long-context.md)). A sixth patch makes one
+of Inkling's looped-layer GPU kernels wait less on memory: 0.95 ms off each generated token (15.25 →
+15.48 tokens/s), every logit bit-identical ([details](docs/phase17-looped-layer-kernels.md)). Current
+llama.cpp master is slightly faster but cannot read prompts on a 4 GB card without two of our patches, so
+the service stays on b12865 for now ([details](docs/phase18-master-on-the-laptop.md)); the patches are
+rebased on master with PR texts, two of them duplicated by open upstream PRs ([docs/upstream/](docs/upstream/)).
+The 4-bit file is as close to the original on English, French and German prose, Python and chat as on
+C++: 0.0009–0.0019 KL divergence above rounding noise ([details](docs/phase19-accuracy-outside-code.md)).
+
 **What's left to do**, written as tasks another agent can pick up: [docs/next-work.md](docs/next-work.md).
 
 **To repeat the Inkling setup** (packages, model checksums, build, every setting and why):
@@ -49,9 +61,9 @@ for agent work at long context there ([details](docs/phase14-ram-headroom.md)).
 | `tools/` | `moe-trace` (expert tracer), `cost-bench` (PCIe and expert compute timing) and the WSL scripts that build and run them |
 | `benchmarks/` | the coding prompt set and its builder |
 | `analysis/` | Python that checks and analyses traces |
-| `docs/` | plan, [baseline](docs/baseline.md), [Phase 3 traces](docs/phase3-traces.md), [Phase 4 simulation](docs/phase4-simulation.md), [Phase 5: upstream's MoE cache](docs/phase5-upstream-cache.md), [Phase 6: calibration and prefetch](docs/phase6-prefetch.md), [engine changes: bias patch and GPU lookup](docs/phase7-engine-patches.md), [draft upstream PR](docs/upstream-pr-moe-cache-bias.md), [Inkling 2 Mini on the Linux PC](docs/phase8-inkling-linuxpc.md), [Phase 9: RAM tier](docs/phase9-ram-tier.md), [Phase 10: prompt reading](docs/phase10-prompt-reading.md), [Phase 11: copies and conversations](docs/phase11-copies-and-turns.md), [Phase 12: generation and agents](docs/phase12-generation.md), [Phase 13: how close is Q4](docs/phase13-how-close-is-q4.md), [Phase 14: RAM headroom](docs/phase14-ram-headroom.md) |
+| `docs/` | plan, [baseline](docs/baseline.md), [Phase 3 traces](docs/phase3-traces.md), [Phase 4 simulation](docs/phase4-simulation.md), [Phase 5: upstream's MoE cache](docs/phase5-upstream-cache.md), [Phase 6: calibration and prefetch](docs/phase6-prefetch.md), [engine changes: bias patch and GPU lookup](docs/phase7-engine-patches.md), [draft upstream PR](docs/upstream-pr-moe-cache-bias.md), [Inkling 2 Mini on the Linux PC](docs/phase8-inkling-linuxpc.md), [Phase 9: RAM tier](docs/phase9-ram-tier.md), [Phase 10: prompt reading](docs/phase10-prompt-reading.md), [Phase 11: copies and conversations](docs/phase11-copies-and-turns.md), [Phase 12: generation and agents](docs/phase12-generation.md), [Phase 13: how close is Q4](docs/phase13-how-close-is-q4.md), [Phase 14: RAM headroom](docs/phase14-ram-headroom.md), [Phase 15: the service as it runs](docs/phase15-service-as-it-runs.md), [Phase 16: the expert cache at long context](docs/phase16-expert-cache-at-long-context.md), [Phase 17: looped-layer kernels](docs/phase17-looped-layer-kernels.md), [Phase 18: master on the laptop](docs/phase18-master-on-the-laptop.md), [Phase 19: accuracy outside code](docs/phase19-accuracy-outside-code.md), [upstream PR texts](docs/upstream/) |
 | `tools/linuxpc/` | scripts copied to and run on the target laptop (`~/moe-bench`): server runs, the bench client, VRAM probe, GGUF expert sizes, `moe-pin` (locks hot experts in RAM) and its profile, the native build script and the systemd service |
-| `patches/` | `git format-patch` exports of the llama.cpp branches: expert biases on the device, looped layers sharing cache slots, a GPU copy of a reused offloaded weight per split, the first-user-message checkpoint, weight read-ahead (worth offering upstream), and the experimental GPU-side lookup |
+| `patches/` | `git format-patch` exports of the llama.cpp branches: expert biases on the device, looped layers sharing cache slots, a GPU copy of a reused offloaded weight per split, the first-user-message checkpoint, weight read-ahead, the looped-layer kernel change (those six are in the build), and experimental ones that are not (GPU-side lookup, mmap advice, per-split read-ahead); `master-59b716523/` has the first five rebased on llama.cpp master |
 
 The engine lives on WSL's own Linux disk because builds over `/mnt/c` are slow.
 

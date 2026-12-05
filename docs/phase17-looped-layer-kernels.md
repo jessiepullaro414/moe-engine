@@ -182,6 +182,8 @@ against both trees, the IQ4_XS file).
 
 ## On the laptop
 
+**Adopted 2026-12-04**: the patch is the sixth in `tools/linuxpc/build-native.sh` and in the service's build. A greedy 200-token answer from the service was the same text before and after the rebuild.
+
 2026-12-04, the 4 GB laptop, Inkling 2 Mini UD-IQ4_XS, the service stopped meanwhile and started again after. The "old" build is the service's (b12865 plus the five patches); the "new" one is the same tree built again in a separate directory with the kernel patch on top (`build-native.sh` with `SRC=` set, then `git am` of the patch, as above). The service build was not touched; `logit-hash` was built in a third place against it. Everything below was measured on this machine in one afternoon; the laptop's speed drifts by a few percent over hours (phase 18), so only the A, B, B, A pairs inside it count.
 
 ### The same output
@@ -199,12 +201,12 @@ against both trees, the IQ4_XS file).
 
 `tools/kernels/laptop-ab.sh`: Nsight Systems around `llama-bench -n 64` with the service's placement, old, new, new, old, twice (eight fresh processes). Per launch, and per generated token:
 
-| Mean of 4 runs | `depth_mix` µs | `loop_ctrl_down` µs | `loop_ctrl_up` µs | The three, ms/token | All GPU kernels, ms/token |
+| Mean of 4 runs | `depth_mix` Âµs | `loop_ctrl_down` Âµs | `loop_ctrl_up` Âµs | The three, ms/token | All GPU kernels, ms/token |
 |---|---:|---:|---:|---:|---:|
 | old | 10.93 (10.88-10.98) | 8.27 | 8.53 | 2.924 (2.917-2.932) | 19.30 (19.28-19.34) |
 | new | 3.06 (3.05-3.06) | 8.22 | 8.55 | 1.977 (1.976-1.978) | 18.35 (18.34-18.36) |
 
-(Measured; the Q8_0 mat-vec kernel, which the patch does not touch, took 29.1 µs a launch in all eight runs, so the GPU clock was the same.) `depth_mix` is a third of what it was; the loop controller is unchanged on this card (-0.05 µs and +0.02 µs a launch, below what these runs can tell apart; the dev PC saw -0.1 and -0.7 µs). The patch takes **0.95 ms off a generated token's GPU time**, inside the 0.7-1 ms expected above.
+(Measured; the Q8_0 mat-vec kernel, which the patch does not touch, took 29.1 Âµs a launch in all eight runs, so the GPU clock was the same.) `depth_mix` is a third of what it was; the loop controller is unchanged on this card (-0.05 Âµs and +0.02 Âµs a launch, below what these runs can tell apart; the dev PC saw -0.1 and -0.7 Âµs). The patch takes **0.95 ms off a generated token's GPU time**, inside the 0.7-1 ms expected above.
 
 ### Generation speed through the server
 

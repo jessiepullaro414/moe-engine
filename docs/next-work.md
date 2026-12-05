@@ -42,7 +42,7 @@ Say so plainly when a task turns out to have no gain: several earlier ones did, 
 
 - **Target laptop.** Reached over SSH with a key; the address and user are in the owner's private notes
   (memory entry "Linux LLM laptop"), not here. Passwordless `sudo` works. Scripts live in `~/moe-bench`
-  (copies of `tools/linuxpc/`), llama.cpp in `~/src/llama.cpp` (release b12865 + five patches, built by
+  (copies of `tools/linuxpc/`), llama.cpp in `~/src/llama.cpp` (release b12865 + six patches, built by
   `build-native.sh`), a timing build in `~/src/llama.cpp-prof`, models in `~/models/inkling-2-mini`
   (IQ4_XS, Q2_K_XL, the Q8_K_XL reference, and a 17.5 GB test file that can go).
 - **Dev machine.** Windows with WSL (`Ubuntu-24.04`): llama.cpp trees in `/root/moe-engine/engine-bias`
@@ -143,7 +143,12 @@ read-ahead. A draft for the first exists ([upstream-pr-moe-cache-bias.md](upstre
   submitted.
 - **Laptop:** no.
 
-### 4. Inkling's looped-layer GPU kernels — patch written, [phase 17](phase17-looped-layer-kernels.md); laptop measurement open
+### 4. Inkling's looped-layer GPU kernels — done, [phase 17](phase17-looped-layer-kernels.md); in the service build since 2026-12-04
+
+On the laptop: 3,584 of 3,584 logits rows bit-identical on IQ4_XS, `depth_mix` 10.9 to 3.1 µs a launch,
+0.95 ms off a generated token (15.25 to 15.48 t/s short context, 13.73 to 13.94 at 34k, A B B A twice),
+prompt reading unchanged. The patch is the sixth in `build-native.sh`. Not re-measured with it: churn
+steps, slot restore. The dev PC result and the brief follow.
 
 Result on the dev PC (8 GB card): the three kernels go from 3.2–3.7 to 1.75–1.84 ms per generated token,
 nearly all of it in `depth_mix` (16–19 to about 5 µs a launch; it was waiting on memory, not launch-bound).
@@ -198,7 +203,12 @@ Zed compacts threads automatically only above 80,000 tokens of context. Untested
   Record prompt sizes before and after `/compact`, how long it takes, and what happens at the limit.
 - **Done when:** a paragraph in [reproduce.md](reproduce.md), section 6.
 
-### 8. Accuracy outside code — Sonnet
+### 8. Accuracy outside code — done, [phase 19](phase19-accuracy-outside-code.md)
+
+Result: English, French and German prose, Python and chat all sit 0.0009–0.0019 KLD above their control,
+like code (0.0014). German is highest, one run. Open: more runs, text the model cannot have seen, natural
+multi-turn chat, the GPU path. The brief as it was given:
+
 
 Our file is KLD 0.0039 from the original weights on code ([phase 13](phase13-how-close-is-q4.md));
 unsloth reports 0.0109 on their text. Unknown: prose, other languages, long contexts.
@@ -229,7 +239,7 @@ only the anchor patch needs carrying. `tools/linuxpc/build-master.sh` builds any
 
 The brief as it was given:
 
-The service runs release b12865 with five patches. Task 3 found that master has since changed both the
+The service ran release b12865 with five patches (six since phase 17). Task 3 found that master has since changed both the
 scheduler's weight copies and the server's checkpoints, and that two of our patches exist as open PRs
 there. Nobody has run master on the 4 GB card.
 

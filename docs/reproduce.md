@@ -45,7 +45,7 @@ from `unsloth/Inkling-2-Mini-GGUF` on Hugging Face to `~/models/inkling-2-mini` 
 bash tools/linuxpc/build-native.sh
 ```
 
-Clones llama.cpp at release **b12865** (`a346a49`) into `~/src/llama.cpp`, applies five patches from
+Clones llama.cpp at release **b12865** (`a346a49`) into `~/src/llama.cpp`, applies six patches from
 `patches/` with `git am`, in this order, and builds `llama-server` and `llama-bench` for this CPU
 (`GGML_NATIVE=ON`) and GPU (`CMAKE_CUDA_ARCHITECTURES=86`). About 7 minutes on 8 cores.
 
@@ -56,6 +56,7 @@ Clones llama.cpp at release **b12865** (`a346a49`) into `~/src/llama.cpp`, appli
 | `ggml-backend-give-each-split-its-own-copy-…` | a fresh GPU copy of a reused offloaded weight per split | **required**: without it, GPU prompt reading wants a 6.8 GB buffer | [phase 10](phase10-prompt-reading.md) |
 | `server-keep-the-context-checkpoint-at-the-first-user…` | keeps the checkpoint at the first user message when pruning | a new agent thread starting in ~1 s after many turns | [phase 12](phase12-generation.md) |
 | `ggml-backend-read-ahead-the-host-weights-…` | `madvise(WILLNEED)` on the weights two splits ahead | faster prompts after long generation (likely, p ≈ 0.07) | [phase 12](phase12-generation.md) |
+| `ggml-cuda-fewer-waits-for-memory-in-the-Inkling-2-de…` | `depth_mix` reads its inputs once per block instead of once per sum | 0.95 ms less per generated token, bit-identical output | [phase 17](phase17-looped-layer-kernels.md) |
 
 The experimental `moe-cache-experimental-device-side-lookups-…` patch is not applied.
 
@@ -161,7 +162,7 @@ tokens or more; below that, type `/compact` before a thread fills, or start a ne
 |---|---|---|
 | Same build as ours | `repro-check.sh` | 2026-12-02: a fresh build from GitHub in 6 m 45 s, the same source as the service's, and identical greedy answers to a 159-token prompt (CPU route) and a 3,239-token one (GPU route) |
 | Prompt reading | `bench-prefill-server.sh` with `CTX=40960 SIZES=4096,12000,38000 GENREPS=2` (`SRC` = a long source file) | 154–156 t/s at 12k, 146–147 at 38k |
-| Generation | the same script (7 coding prompts) | 15.5 t/s short context, 14.8–15.0 at 13k, 13.6–13.9 at 34k (`bench-longgen.sh`) |
+| Generation | the same script (7 coding prompts) | 15.5 t/s short context, 14.8–15.0 at 13k, 13.6–13.9 at 34k (`bench-longgen.sh`), before the kernel patch; with it 15.2–15.6 short and 14.0–14.1 at 34k in a same-day A/B ([phase 17](phase17-looped-layer-kernels.md)) |
 | New agent threads | `CTX=40960 ATURNS=8 bench-threads.sh NAME --cache-ram 0 -ctxcp 3` | second thread 0.7 s |
 | Prompt steps after generation | `CTX=40960 bench-churn.sh NAME` (`LONG=1` for a 12k-token prefix) | 6–7 s (the first step after a start 8–9 s); 6.7–6.9 s with `LONG=1` |
 | Output unchanged by GPU prompt reading | `kld-check.sh` | KL at the CPU path's own noise level |
