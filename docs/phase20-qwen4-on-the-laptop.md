@@ -4,7 +4,8 @@
 question was whether it is worth running there instead of, or beside, Inkling 2 Mini. We downloaded the one
 quantization that can fit, ran it with the service's settings, and gave both models the same 12 small coding
 tasks with tests. Short answer: it is about twice as fast at everything, and on those tasks the 2-bit file
-did TBD-VERDICT. The service was not changed; it still runs Inkling.
+with thinking on passed 10 of 12 on both runs, in about half an hour for the set, where Inkling needed over
+an hour to pass 7. The service was not changed; it still runs Inkling.
 
 ## What the file is
 
@@ -93,16 +94,85 @@ Qwen4 file to measure the 2-bit one against (the next size up does not fit, and 
 so there is no KL number here. Instead, [`tools/quality/codecheck.py`](../tools/quality/codecheck.py): 12
 Python tasks (merging intervals, an expression parser, a cache with expiry, cron, topological sort, Roman
 numerals, text justification, a diff, Base64, Sudoku, CSV, a strict UTF-8 decoder), each with tests that
-compare against the standard library or brute force where they can. One request per task, greedy, at most
-8,000 tokens, the answer's code run against the tests. A task passes only if every assert holds. We checked
-the tests against our own solutions first.
+compare against the standard library or brute force where they can. One request per task, the answer's
+code run against the tests. A task passes only if every assert holds. We checked the tests against our own
+solutions first. Qwen4 ran with the placement above, once with its thinking on (the default) and once with
+`--reasoning off`; Inkling is the service as it runs, and it always thinks.
+[`qwen4-codecheck-chain.sh`](../tools/linuxpc/qwen4-codecheck-chain.sh) runs all three.
 
-TBD-TABLE
+In the tables `wrong` means code came back and a test failed, `cap` that the token limit was reached before
+any code, and `loop` the same with the answer ending on one line repeated
+([`codecheck_table.py`](../tools/quality/codecheck_table.py)).
 
-TBD-NOTES
+### Greedy, 8,000 tokens per answer
 
-This is 12 tasks, one run each, greedy sampling, single functions with no files or tools around them. It says
-nothing about how either model does as an agent in an editor.
+Temperature 0, as in our speed benchmarks. Measured, one run.
+
+| Task | Inkling | Qwen4, thinking | Qwen4, no thinking |
+|---|---|---|---|
+| intervals | pass | pass | pass |
+| expr | loop | wrong | wrong |
+| ttlcache | pass | wrong | pass |
+| cron | cap | cap | pass |
+| toposort | pass | pass | pass |
+| roman | loop | pass | pass |
+| justify | pass | pass | pass |
+| diff | pass | pass | pass |
+| base64 | loop | pass | wrong |
+| sudoku | pass | cap | wrong |
+| csv | loop | pass | wrong |
+| utf8 | pass | wrong | pass |
+| **passed** | **7 of 12** | **7 of 12** | **8 of 12** |
+| seconds for all | 4,008 | 1,515 | 279 |
+| tokens generated | 57,849 | 37,608 | 6,794 |
+
+Greedy turned out to be the wrong way to run either model's thinking. Inkling never returned wrong code,
+but in four tasks its reasoning settled into repeating one line ("What about "TQ=="? valid.") until the
+8,000 tokens were gone, and in a fifth it was still reasoning. Qwen4 did not loop; twice it was still
+reasoning when the tokens ran out, once with the whole solution already written inside the reasoning. So this table mostly shows that nobody should
+run these two at temperature 0, which is not how the service is used: with no temperature in the request
+the server applies the settings stored in each GGUF (Inkling: temperature 1.0 and nothing else; Qwen4:
+temperature 1.0, top-p 0.95, top-k 20).
+
+### Each model's own sampling, 16,000 tokens per answer
+
+No temperature sent (`TEMP=default`), two seeds. Measured.
+
+| Task | Qwen4 thinking, seed 1 | Qwen4 thinking, seed 2 | Qwen4 no thinking, seed 1 | Qwen4 no thinking, seed 2 |
+|---|---|---|---|---|
+| intervals | pass | pass | pass | pass |
+| expr | wrong | pass | pass | wrong |
+| ttlcache | pass | pass | pass | wrong |
+| cron | cap | pass | wrong | pass |
+| toposort | pass | pass | pass | pass |
+| roman | pass | pass | wrong | pass |
+| justify | pass | pass | wrong | wrong |
+| diff | pass | pass | pass | pass |
+| base64 | pass | wrong | pass | pass |
+| sudoku | pass | pass | wrong | wrong |
+| csv | pass | wrong | wrong | wrong |
+| utf8 | pass | pass | pass | pass |
+| **passed** | **10 of 12** | **10 of 12** | **7 of 12** | **7 of 12** |
+| seconds for all | 1,818 | 1,774 | 466 | 371 |
+| tokens generated | 47,392 | 46,902 | 10,325 | 9,711 |
+
+Inkling's two passes with its own sampling were still running when this was written (they take hours: see
+below). Its first hard task, the expression parser, used all 16,000 tokens, 18 minutes, on reasoning that
+did not loop and never reached an answer. The table will be added here.
+
+What we take from it:
+
+- **Qwen4 at 2 bits is not broken by the quantization.** With thinking on it passed 10 of 12 twice, and the
+  misses moved between seeds (an operator-precedence case, a Base64 edge, a CSV error case), which is what a
+  capable model having an off run looks like, not a damaged one. Whether a higher-precision Qwen4 would pass
+  12 we cannot say.
+- **Its thinking is worth its time.** Without it the same file passes 7 or 8, in a quarter of the time. The
+  wrong answers there are the ones that need care: the parser, Sudoku that must be fast, CSV's error cases.
+- **Speed decides how much thinking fits.** A 12-task pass with thinking is about 47,000 tokens for Qwen4:
+  30 minutes at its 26 t/s. Inkling at 15 t/s spends longer than that on fewer answers.
+
+This is 12 tasks, single functions with no files or tools around them, two seeds at most. It says nothing
+about how either model does as an agent in an editor, which is what the laptop is for.
 
 ## Not measured
 

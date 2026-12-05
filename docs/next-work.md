@@ -252,6 +252,20 @@ there. Nobody has run master on the 4 GB card.
   their place on master. Do not switch the service; recommend.
 - **Laptop:** yes, 3–4 hours.
 
+### 11. Qwen4-35B-A3B as the service — the owner decides; then Sonnet
+
+[Phase 20](phase20-qwen4-on-the-laptop.md): the 2-bit Qwen4 file runs on the laptop at about twice
+Inkling's speed (28.4 t/s, prompts at ~400 t/s) with plain llama.cpp master, and passed 10 of 12 small coding
+tasks with thinking on. Nothing about it as a service has been measured.
+
+- **Do, if the owner wants it:** a second unit beside `llama-inkling.service` (the two cannot be loaded at
+  once; one starts, the other stops), on the `plain` or `m3` master build. Then the phase 15 set on it: new
+  threads and follow-up turns (master without our anchor patch re-read a whole thread for Inkling, phase
+  18; `m3` has the patch), the slot saved across restarts, checkpoints with the recurrent layers' state,
+  tool calls from the editor, `--spec-type draft-mtp`.
+- **Done when:** the unit file, a reproduce section, and the phase 15 table for Qwen4.
+- **Laptop:** yes.
+
 ## Not worth another try
 
 Measured and closed, with the phase that shows it: faster expert copies and pinned staging (11),
