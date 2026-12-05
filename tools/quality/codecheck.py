@@ -1,12 +1,16 @@
 """A small pass/fail coding check for a running llama-server: 12 Python tasks, each with tests that are run.
 
 python3 codecheck.py PORT OUT_DIR [MAX_TOKENS=8000] [only,these,tasks]
+python3 codecheck.py --regrade OUT_DIR          grades the saved answers again (after a change to the tests)
 
-Each task goes to /v1/chat/completions on its own (greedy, no cache), the last ```python block of the
+Each task goes to /v1/chat/completions on its own (no cache), the last ```python block of the
 answer is taken as the solution, and it is run with the task's tests in a separate `python3 -I` process
 (60 s limit). Saves the full answers, the test files and results.json in OUT_DIR. The tests compare with
 library oracles or brute force where they can; a task passes only if every assert holds.
-This is a first look, not a benchmark: 12 tasks, one run each.
+Sampling: greedy unless TEMP is set; TEMP=default sends no temperature, so the server's own sampling
+settings apply (the ones in the GGUF, if it has any). SEED sets the seed (1). Greedy makes thinking models
+loop in their reasoning; use TEMP=default to see them as they are used.
+This is a first look, not a benchmark: 12 tasks, one run per seed.
 """
 import json, os, re, subprocess, sys, time, urllib.request
 
@@ -47,8 +51,8 @@ and binds tighter than a unary minus on its left (`-2**2` is -4) but its exponen
 characters, a missing operand, two numbers in a row). Division by zero raises `ZeroDivisionError`.
 Do not use `eval`, `exec`, `compile` or the `ast` module: write the parser yourself.""", r"""
 import random, math
-for bad in ("eval(", "exec(", "compile(", "import ast", "from ast"):
-    assert bad not in __SOLUTION__, "uses " + bad
+import re as _re
+assert not _re.search(r"(?<![\w.])(eval|exec|compile)\s*\(|^\s*(import|from)\s+ast\b", __CODE__, _re.M), "uses eval, exec, compile or ast"
 for s, v in [("1+2*3", 7), ("(1+2)*3", 9), ("-2**2", -4), ("2**-1", 0.5), ("2**3**2", 512), (" 7 / 2 ", 3.5),
              (".5+.5", 1), ("--3", 3), ("-(2+3)*-4", 20), ("2*-3", -6), ("10-4-3", 3), ("100/10/5", 2),
              ("+3", 3), ("3.25", 3.25), ("(((4)))", 4), ("2**2**-1", 2 ** 0.5), ("-3**2+1", -8)]:
@@ -297,8 +301,8 @@ input: a wrong length, a character outside the alphabet (including spaces and ne
 except as the last one or two characters. The empty string decodes to `b""`. Do not import `base64`,
 `binascii` or `codecs`.""", r"""
 import base64 as _b, random
-for bad in ("base64", "binascii", "codecs"):
-    assert bad not in __SOLUTION__, "uses " + bad
+import re as _re
+assert not _re.search(r"^\s*(import|from)\s+(base64|binascii|codecs)\b|__import__", __CODE__, _re.M), "imports a decoder"
 assert b64decode("") == b"" and b64decode("TWFu") == b"Man" and b64decode("TWE=") == b"Ma" and b64decode("TQ==") == b"M"
 rnd = random.Random(9)
 for _ in range(500):
@@ -340,7 +344,8 @@ of the text does not start another row, and the empty string gives `[]`. An empt
 with one empty field. Raise `ValueError` for a quoted field that is never closed, or when a closing quote is
 followed by anything other than a comma, a line break or the end of the text. Do not import `csv`.""", r"""
 import random
-assert "import csv" not in __SOLUTION__ and "from csv" not in __SOLUTION__, "uses csv"
+import re as _re
+assert not _re.search(r"^\s*(import|from)\s+csv\b|__import__", __CODE__, _re.M), "uses csv"
 assert parse_csv("") == []
 assert parse_csv("a,b,c") == [["a", "b", "c"]] and parse_csv("a,b,c\n") == [["a", "b", "c"]] and parse_csv("a,b\r\nc,d\r\n") == [["a", "b"], ["c", "d"]]
 assert parse_csv('"a,1","b ""q"" c",\n"line\nbreak",x,') == [["a,1", 'b "q" c', ""], ["line\nbreak", "x", ""]]
@@ -366,8 +371,8 @@ overlong encodings (such as `C0 80` or `E0 80 80`), encoded surrogates (U+D800 t
 U+10FFFF and the bytes `F8` to `FF`. Do the decoding yourself, byte by byte: do not call `.decode`, `str(data,
 ...)`, `codecs` or any other library decoder.""", r"""
 import random
-for bad in (".decode", "codecs", "str(data", "str(bytes"):
-    assert bad not in __SOLUTION__, "uses " + bad
+import re as _re
+assert not _re.search(r"\.decode\s*\(|^\s*(import|from)\s+codecs\b|\bstr\s*\(\s*\w+\s*,|__import__", __CODE__, _re.M), "uses a library decoder"
 for s in ["", "hello", "héllo", "€", "\U0001f600", "퟿", "\U0010ffff", "a\u0080߿ࠀ￿\U00010000"]:
     assert utf8_decode(s.encode("utf-8")) == s, s
 rnd = random.Random(12)
@@ -390,7 +395,41 @@ def extract(text):
     return max(blocks, key=len) if blocks else None   # the longest block: the solution, not a usage snippet
 
 
+def grade(out, name, code):
+    """Runs the solution with the task's tests. __CODE__ is the solution without its # comments, for the
+    checks on what it uses."""
+    path = os.path.join(out, name + ".test.py")   # not NAME.py: base64.py or csv.py would shadow the library
+    open(path, "w", encoding="utf-8").write("__SOLUTION__ = %r\n__CODE__ = %r\n" % (code, re.sub(r"#[^\n]*", "", code)) + code
+                                             + "\n\n# ---- tests ----\n" + TASKS[name][1] + '\nprint("PASS")\n')
+    try:
+        p = subprocess.run([sys.executable, "-I", path], capture_output=True, text=True, timeout=60)
+        ok = p.returncode == 0 and p.stdout.strip().endswith("PASS")
+        return dict(ok=ok, why="" if ok else (p.stderr.strip().splitlines() or ["?"])[-1][:300])
+    except subprocess.TimeoutExpired:
+        return dict(ok=False, why="timeout (60 s)")
+
+
+def regrade(out):
+    """Grades the answers already saved in OUT_DIR again (after a change to the tests), without asking the model."""
+    old = {r["task"]: r for r in json.load(open(os.path.join(out, "results.json")))}
+    rows = []
+    for name in TASKS:
+        if not os.path.exists(os.path.join(out, name + ".md")):
+            continue
+        text = open(os.path.join(out, name + ".md"), encoding="utf-8").read().split("</think>")[-1]
+        code = extract(text)
+        row = dict(old.get(name, {"task": name}))
+        row.update(grade(out, name, code) if code is not None else dict(ok=False, why="no code block"))
+        rows.append(row)
+        print(f"  {name:10} {'PASS' if row['ok'] else 'FAIL':4} {row.get('wall_s', 0):7.1f} s {row.get('n_gen') or 0:6} tokens  {row['why']}")
+    json.dump(rows, open(os.path.join(out, "results.json"), "w"), indent=1)
+    print(f"  TOTAL {sum(r['ok'] for r in rows)} of {len(rows)} passed, {sum(r.get('wall_s', 0) for r in rows):.0f} s, "
+          f"{sum(r.get('n_gen') or 0 for r in rows)} tokens generated")
+
+
 def main():
+    if sys.argv[1] == "--regrade":
+        return regrade(sys.argv[2])
     port, out = sys.argv[1], sys.argv[2]
     max_tokens = int(sys.argv[3]) if len(sys.argv) > 3 else 8000
     only = sys.argv[4].split(",") if len(sys.argv) > 4 else list(TASKS)
@@ -398,8 +437,11 @@ def main():
     rows = []
     for name in only:
         task, tests = TASKS[name]
-        body = json.dumps({"messages": [{"role": "user", "content": PREFIX + task}], "max_tokens": max_tokens,
-                           "temperature": 0, "seed": 1, "cache_prompt": False}).encode()
+        params = {"messages": [{"role": "user", "content": PREFIX + task}], "max_tokens": max_tokens,
+                  "seed": int(os.environ.get("SEED", 1)), "cache_prompt": False}
+        if os.environ.get("TEMP", "0") != "default":   # TEMP=default: send no temperature, the server's own sampling applies
+            params["temperature"] = float(os.environ.get("TEMP", "0"))
+        body = json.dumps(params).encode()
         req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/chat/completions", body, {"Content-Type": "application/json"})
         t0 = time.time()
         r = json.load(urllib.request.urlopen(req, timeout=7200))
@@ -415,14 +457,7 @@ def main():
         if code is None:
             row.update(ok=False, why="no code block")
         else:
-            path = os.path.join(out, name + ".py")
-            open(path, "w", encoding="utf-8").write("__SOLUTION__ = %r\n" % code + code + "\n\n# ---- tests ----\n" + tests + '\nprint("PASS")\n')
-            try:
-                p = subprocess.run([sys.executable, "-I", path], capture_output=True, text=True, timeout=60)
-                ok = p.returncode == 0 and p.stdout.strip().endswith("PASS")
-                row.update(ok=ok, why="" if ok else (p.stderr.strip().splitlines() or ["?"])[-1][:300])
-            except subprocess.TimeoutExpired:
-                row.update(ok=False, why="timeout (60 s)")
+            row.update(grade(out, name, code))
         rows.append(row)
         print(f"  {name:10} {'PASS' if row['ok'] else 'FAIL':4} {row['wall_s']:7.1f} s {row['n_gen'] or 0:6} tokens  {row['why']}", flush=True)
         json.dump(rows, open(os.path.join(out, "results.json"), "w"), indent=1)
