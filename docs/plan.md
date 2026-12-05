@@ -10,7 +10,7 @@ Start with existing hardware and scale automatically as resources increase. Use 
 
 | Component | Configuration |
 |---|---|
-| Laptop | Dell Precision 7560 |
+| Laptop | Mobile workstation (model left out) |
 | GPU | Presumed NVIDIA RTX A2000 Laptop GPU, 4 GB VRAM; verify |
 | RAM | 16 GB currently; 32 GB additional ordered, potentially 48 GB total |
 | Storage | 1 TB older NVMe SSD |
