@@ -1,0 +1,38 @@
+[
+ {
+  "label": "gen",
+  "prompt_tokens": 48,
+  "completion_tokens": 600,
+  "ttft_s": 0.6,
+  "prompt_tps": 79.9,
+  "gen_tps": 28.76,
+  "wall_s": 21.43
+ },
+ {
+  "label": "cold",
+  "prompt_tokens": 11482,
+  "completion_tokens": 64,
+  "ttft_s": 30.66,
+  "prompt_tps": 374.5,
+  "gen_tps": 24.99,
+  "wall_s": 33.18
+ },
+ {
+  "label": "warm",
+  "prompt_tokens": 11484,
+  "completion_tokens": 64,
+  "ttft_s": 30.42,
+  "prompt_tps": 377.5,
+  "gen_tps": 27.39,
+  "wall_s": 32.72
+ },
+ {
+  "label": "longgen",
+  "prompt_tokens": 11489,
+  "completion_tokens": 400,
+  "ttft_s": 30.5,
+  "prompt_tps": 376.7,
+  "gen_tps": 27.45,
+  "wall_s": 45.03
+ }
+]

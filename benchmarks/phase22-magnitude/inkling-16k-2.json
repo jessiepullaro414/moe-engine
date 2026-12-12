@@ -1,0 +1,23 @@
+[
+ {
+  "label": "gen",
+  "prompt_tokens": 40,
+  "completion_tokens": 423,
+  "ttft_s": 4.0,
+  "prompt_tps": 10.0,
+  "gen_tps": 4.95,
+  "wall_s": 89.31
+ },
+ {
+  "label": "cold",
+  "error": "HTTP 400 {\"error\":{\"message\":\"the request's context needs 922746880 bytes of memory, past the 404798764 the loaded model can give it\",\"type\":\"invalid_request_error\",\"param\":\"messages\",\"code\":\"context_exceeds_memory\"}}"
+ },
+ {
+  "label": "warm",
+  "error": "HTTP 400 {\"error\":{\"message\":\"the request's context needs 922746880 bytes of memory, past the 404798764 the loaded model can give it\",\"type\":\"invalid_request_error\",\"param\":\"messages\",\"code\":\"context_exceeds_memory\"}}"
+ },
+ {
+  "label": "longgen",
+  "error": "HTTP 400 {\"error\":{\"message\":\"the request's context needs 922746880 bytes of memory, past the 404798764 the loaded model can give it\",\"type\":\"invalid_request_error\",\"param\":\"messages\",\"code\":\"context_exceeds_memory\"}}"
+ }
+]
