@@ -1,0 +1,91 @@
+{
+ "tokens": 2991,
+ "gen_tps": 29.276068599261098,
+ "nvme_read_mb": 54.21056,
+ "rows": [
+  {
+   "id": "gen-c-can-filter",
+   "n_prompt": 141,
+   "n_gen": 512,
+   "prefill_tps": 90.6433556813134,
+   "gen_tps": 28.51849117202013,
+   "ms_gen": 17918.199,
+   "wall_s": 19.4833242893219,
+   "nvme_read_mb": 30.859264,
+   "text_head": "# CAN Signal Decoder Module\n\n## `can_signals.h`\n\n```c\n#ifndef CAN_SIGNALS_H\n#define CAN_SIGNALS_H\n\n#include <stdint.h>\n#include <stdbool.h>\n\n/* --------------------------------------------------------",
+   "text_sha": "faa7e86390f2"
+  },
+  {
+   "id": "dbg-c-ringbuf",
+   "n_prompt": 206,
+   "n_gen": 349,
+   "prefill_tps": 112.3077275349108,
+   "gen_tps": 29.04752417016941,
+   "ms_gen": 11980.367,
+   "wall_s": 13.81680417060852,
+   "nvme_read_mb": 21.58592,
+   "text_head": "## The Bug\n\nThe write order in `rb_push` is wrong. The buffer is written **after** `head` is advanced:\n\n```c\nhead = next;       // \u2190 consumer now sees new head (buffer \"looks\" full)\nbuf[head] = b;    ",
+   "text_sha": "53c85c46cdab"
+  },
+  {
+   "id": "ref-0-gguf_hash",
+   "n_prompt": 1076,
+   "n_gen": 512,
+   "prefill_tps": 295.683352807398,
+   "gen_tps": 29.37216114613737,
+   "ms_gen": 17397.426,
+   "wall_s": 21.039475440979004,
+   "nvme_read_mb": 1.765376,
+   "text_head": "```python\n#!/usr/bin/env python3\nfrom __future__ import annotations\n\nimport uuid\nimport hashlib\n\nimport logging\nimport argparse\nimport os\nimport sys\nfrom pathlib import Path\n\nfrom tqdm import tqdm\n\n# ",
+   "text_sha": "faec05f89da3"
+  },
+  {
+   "id": "tst-0-compare_tokens",
+   "n_prompt": 576,
+   "n_gen": 512,
+   "prefill_tps": 235.45156626387828,
+   "gen_tps": 29.36373048324713,
+   "ms_gen": 17402.421,
+   "wall_s": 19.851300477981567,
+   "nvme_read_mb": 0.0,
+   "text_head": "```python\n\"\"\"Tests for examples/model-conversion/scripts/utils/compare_tokens.py\"\"\"\n\nimport sys\nfrom pathlib import Path\nfrom unittest.mock import MagicMock, mock_open, patch\n\nimport pytest\n\n# We need",
+   "text_sha": "32a6e427b23c"
+  },
+  {
+   "id": "tr-0-gguf_hash",
+   "n_prompt": 1068,
+   "n_gen": 512,
+   "prefill_tps": 326.0941251761763,
+   "gen_tps": 29.30234387785728,
+   "ms_gen": 17438.878,
+   "wall_s": 20.7165744304657,
+   "nvme_read_mb": 0.0,
+   "text_head": "```rust\nuse std::env;\nuse std::fs::File;\nuse std::io::{self, Read, Write};\nuse std::path::Path;\nuse std::process;\n\nuse clap::Parser;\nuse gguf::GGUFReader;\nuse indicatif::{ProgressBar, ProgressStyle};\n",
+   "text_sha": "d634125ba263"
+  },
+  {
+   "id": "diff-0-cli",
+   "n_prompt": 560,
+   "n_gen": 82,
+   "prefill_tps": 228.55333087910589,
+   "gen_tps": 30.194384739086964,
+   "ms_gen": 2682.618,
+   "wall_s": 5.135307550430298,
+   "nvme_read_mb": 0.0,
+   "text_head": "```diff\n--- a/tools/cli/cli.cpp\n+++ b/tools/cli/cli.cpp\n@@ -34,6 +34,7 @@\n int llama_cli(int argc, char ** argv) {\n     common_params params;\n \n+    params.quiet = false;\n     params.verbosity = LOG_L",
+   "text_sha": "7aca44cb479c"
+  },
+  {
+   "id": "multi-0-server-stream",
+   "n_prompt": 1328,
+   "n_gen": 512,
+   "prefill_tps": 282.2328871871795,
+   "gen_tps": 29.460178831933312,
+   "ms_gen": 17345.448,
+   "wall_s": 22.05344319343567,
+   "nvme_read_mb": 0.0,
+   "text_head": "Looking at the two files, the heartbeat logic belongs entirely in the server-side stream infrastructure. The `cli-context.h` file is a client-side header and doesn't need changes \u2014 the client will sim",
+   "text_sha": "9b7a008a66a0"
+  }
+ ]
+}

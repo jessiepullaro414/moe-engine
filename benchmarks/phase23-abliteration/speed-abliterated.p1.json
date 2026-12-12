@@ -1,0 +1,91 @@
+{
+ "tokens": 3042,
+ "gen_tps": 26.91674451832136,
+ "nvme_read_mb": 11502.24384,
+ "rows": [
+  {
+   "id": "gen-c-can-filter",
+   "n_prompt": 141,
+   "n_gen": 512,
+   "prefill_tps": 29.738265301602954,
+   "gen_tps": 22.63323567970596,
+   "ms_gen": 22577.417,
+   "wall_s": 27.336419582366943,
+   "nvme_read_mb": 10209.50528,
+   "text_head": "# CAN Signal Decoder Module\n\n## can_signals.h\n\n```c\n/* can_signals.h\n *\n * 32-bit MCU CAN signal decoder.\n *\n * Usage:\n *   1. Call can_signals_init() once at startup.\n *   2. Call can_signals_add() f",
+   "text_sha": "a7e0e8736232"
+  },
+  {
+   "id": "dbg-c-ringbuf",
+   "n_prompt": 206,
+   "n_gen": 337,
+   "prefill_tps": 91.45869064009098,
+   "gen_tps": 26.003084461113936,
+   "ms_gen": 12921.544,
+   "wall_s": 15.180569171905518,
+   "nvme_read_mb": 749.121536,
+   "text_head": "## The Bug\n\nThe race condition is in **`rb_push`**: the buffer is written **after** `head` is advanced.\n\n```c\nhead = next;      // \u2190 head updated first\nbuf[head] = b;    // \u2190 data written second\n```\n\n",
+   "text_sha": "57c00ba0df50"
+  },
+  {
+   "id": "ref-0-gguf_hash",
+   "n_prompt": 1076,
+   "n_gen": 512,
+   "prefill_tps": 279.0249478384124,
+   "gen_tps": 28.17169762098559,
+   "ms_gen": 18138.772,
+   "wall_s": 22.014708995819092,
+   "nvme_read_mb": 293.66272,
+   "text_head": "```python\n#!/usr/bin/env python3\nfrom __future__ import annotations\n\nimport uuid\nimport hashlib\n\nimport logging\nimport argparse\nimport os\nimport sys\nfrom pathlib import Path\n\nfrom tqdm import tqdm\n\n# ",
+   "text_sha": "a495b637260b"
+  },
+  {
+   "id": "tst-0-compare_tokens",
+   "n_prompt": 576,
+   "n_gen": 512,
+   "prefill_tps": 227.9482794851693,
+   "gen_tps": 28.281698110638665,
+   "ms_gen": 18068.222,
+   "wall_s": 20.607802867889404,
+   "nvme_read_mb": 73.13408,
+   "text_head": "```python\n#!/usr/bin/env python3\n\"\"\"Tests for examples/model-conversion/scripts/utils/compare_tokens.py\"\"\"\n\nimport sys\nfrom pathlib import Path\nfrom unittest.mock import MagicMock, mock_open, patch\n\ni",
+   "text_sha": "ea3a8e409da4"
+  },
+  {
+   "id": "tr-0-gguf_hash",
+   "n_prompt": 1068,
+   "n_gen": 512,
+   "prefill_tps": 322.89917503493535,
+   "gen_tps": 28.216726102172377,
+   "ms_gen": 18109.826,
+   "wall_s": 21.420714616775513,
+   "nvme_read_mb": 28.3648,
+   "text_head": "```rust\nuse std::env;\nuse std::fs::File;\nuse std::io::{self, Read, Write};\nuse std::process;\n\nuse clap::Parser;\nuse sha1::{Sha1, Digest};\nuse sha2::{Sha256, Digest as Sha2Digest};\nuse uuid::Uuid;\nuse ",
+   "text_sha": "ada988f1be7b"
+  },
+  {
+   "id": "diff-0-cli",
+   "n_prompt": 560,
+   "n_gen": 145,
+   "prefill_tps": 222.04819635404795,
+   "gen_tps": 29.13334371883086,
+   "ms_gen": 4942.79,
+   "wall_s": 7.4767045974731445,
+   "nvme_read_mb": 40.534016,
+   "text_head": "```diff\n--- a/tools/cli/cli.cpp\n+++ b/tools/cli/cli.cpp\n@@ -3,6 +3,7 @@\n #include \"log.h\"\n \n #include \"cli-context.h\"\n+#include \"cli-args.h\"\n \n #include <signal.h>\n \n@@ -34,6 +35,10 @@\n \n int llama_cl",
+   "text_sha": "c6948b1d9566"
+  },
+  {
+   "id": "multi-0-server-stream",
+   "n_prompt": 1328,
+   "n_gen": 512,
+   "prefill_tps": 270.2817116973366,
+   "gen_tps": 27.98990522979603,
+   "ms_gen": 18256.582,
+   "wall_s": 23.18081045150757,
+   "nvme_read_mb": 107.921408,
+   "text_head": "Looking at the two files, the heartbeat logic belongs in `server-stream.h` (the stream session layer) and `cli-context.h` (the client side needs to tolerate `: ping` comment lines). Here are the diffs",
+   "text_sha": "edac6253a51f"
+  }
+ ]
+}
