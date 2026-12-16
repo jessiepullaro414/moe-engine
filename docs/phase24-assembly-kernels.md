@@ -5,8 +5,10 @@ service runs it: 81,920 tokens of context, `-ub 256`, every expert in host RAM. 
 [mlx-asm](https://github.com/lintware/mlx-asm), an engine written in assembly and Metal: is there anything in
 that approach for this machine? Yes, in two steps. Hand-written AVX-512 kernels for the three formats its
 experts use make generation 10 to 20% faster with the same answers. And they make checking several tokens at
-once cheap enough that drafting from text already in the conversation doubles the speed of code edits (one run
-each). The service has not been changed.
+once cheap enough to draft from text already in the conversation. A first test with greedy answers had drafting
+double the speed of code edits; with the model's own sampling and edits made through tool calls it adds 1 to 9% on
+short edits, and more when long stretches are copied. The service runs both since the same day, with 8-token drafts
+([below](#in-the-service)).
 
 ## Where the CPU's time went
 
@@ -122,13 +124,57 @@ exactly as with ours: a step of several tokens rounds differently from single on
 On Inkling, drafting was slower everywhere ([phase 12](phase12-generation.md)), with 48-token drafts and kernels
 that were at the RAM's limit.
 
+## Drafting as an agent uses it
+
+The table above flatters drafting: greedy, one run, and the whole answer is a copy. `service_check.py` edits the way
+an editor's agent does: `edit_file` tool calls, the GGUF's own sampling, thinking on. It applies each edit and
+compares the file with the right one. Two edits with 8 seeds each, our kernels in every row (`draft-lengths.sh`):
+
+| Drafts (lookup of 8) | Rename | Add comments | Accepted | Right |
+|---|---:|---:|---:|---:|
+| none (two runs) | 33.9, 33.9 t/s | 34.1, 34.0 t/s | | 16/16, 16/16 |
+| 8 tokens | 34.3 | 37.3 | 68% | 16/16 |
+| 16 tokens, lookup of 16 | 34.2 | 35.4 | 54% | 16/16 |
+| 24 tokens | 34.0 | 35.3 | 42% | 15/16 |
+
+Thinking is most of the output and gives little to copy, and a draft that fails costs up to 9 ms a token. 8 was the
+best setting and 24 no better than none on the rename. The one wrong edit is a run of 14,413 tokens that lost its way;
+one case doesn't show that the draft length caused it. The lookup length is also the shortest draft: with drafts of 4,
+or lookups of 16 and drafts of 8, nothing was ever drafted.
+
+## In the service
+
+`tools/linuxpc/llama-qwen4.service` loads the library and drafts 8 tokens. `service_check.py` on the service before
+the change, with the kernels alone (a server of its own, same settings), and on the changed service; 3 seeds short
+and 2 at 30,000 tokens:
+
+| | Before | Kernels | Kernels and 8-token drafts |
+|---|---:|---:|---:|
+| Rename, short thread | 28.6 t/s | 33.9 | 35.6 |
+| Comments, short thread | 29.2 | 34.2 | 37.0 |
+| Rename behind 30,000 tokens | 24.5 | 27.9 | 42.0 (34.5 and 45.1) |
+| Comments behind 30,000 tokens | 24.8 | 28.0 | 33.0 |
+| A question | 27.3 | 33.6 | 33.3 |
+| Edits that came out right | 9 of 10 | 9 of 10 | 10 of 10 |
+
+Before and with the kernels alone, every run wrote the same number of tokens and the same edit failed (the model
+answered without calling the tool). With drafts the sampled text differs, so those runs are other answers, not only
+faster ones; the 45.1 is a run that wrote three times as much, most of it copied. Compacting a 53,000-token thread
+passed before and after (21.5 and 23.8 t/s; reading the prompt stays at 132 t/s). Peak VRAM went from 3,621 to
+3,647 MiB, which leaves 124 MiB free.
+
+One check, two file reads and then 37 x 1024 x 1024, fails now and then: the model writes 39,845,888. That is the
+model and not this change: 9 of 20 runs without drafting and 7 of 20 with 24-token drafts.
+
+To undo it, take `/usr/bin/env LD_PRELOAD=...` and the `--spec` line out of the unit and restart the service.
+
 ## Not measured
 
-- More than two runs a side of the server comparison, and more than one of each drafting setting.
-- Drafting in a real editor session: tool calls, long contexts, the GGUF's own sampling instead of greedy.
-- Shorter lookups, or a controller that stops drafting when drafts fail.
+- More than two runs a side of the server comparison, and more than 3 seeds of the service before the change.
+- A real editor session; the edits above are scripted.
+- Lookups shorter than 8, or a controller that stops drafting when drafts fail.
 - Qwen4's own next-token predictor with the new kernels. Phase 21 got 39% of its drafts accepted before it ran out
-  of VRAM; by the table above that is about break-even.
+  of VRAM; by the step table above that is about break-even.
 - Inkling's format (NVFP4) has no kernel here. Its CPU work is already at the RAM's limit.
 
 ## To repeat
@@ -138,4 +184,6 @@ cd ~/moe-bench/asm && make LLAMA=~/src-master/m3
 MODEL=$(ls ~/models/qwen4-35b-a3b/*00001*.gguf) build/harness check
 build/harness bench && build/harness token ~/models/qwen4-35b-a3b/*00001*.gguf
 bash ab-server.sh; bash batch-curve.sh; bash gpu-kernels.sh; bash draft-test.sh   # each stops the service and restarts it
+bash draft-lengths.sh
+python3 service_check.py 8080 ~/src/llama.cpp/ggml/src/ggml-backend.cpp long-source.cpp out.json   # the running service
 ```

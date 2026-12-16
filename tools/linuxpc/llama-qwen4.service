@@ -11,6 +11,13 @@
 # window of 80,000 or more). That context fits in 4 GB only with 512-token prompt batches and no expert layer
 # on the GPU: peak 3,751 MiB, prompts read at ~250 t/s instead of ~400, generation unchanged (28.4 t/s short,
 # 19.3 at 74k). 8-bit KV cache, in-RAM prompt cache off, 3 context checkpoints, as in the Inkling service.
+# 2026-12-09: -ub 512 -> 256 after one CUDA out-of-memory abort mid-prompt (only 22 MiB of VRAM was left free);
+# measured before/after in moe-engine notes. Backup of the 512 unit: /etc/systemd/system/llama-qwen4.service.bak-ub512-20261209
+# 2026-12-16: LD_PRELOAD swaps in our assembly kernels for the experts' formats (tools/asm, same output bits, about
+# 10-20% faster generation), and ngram-simple drafts 8 tokens from text already in the conversation. Drafting is worth
+# little on short edits (0-9%) and more when long stretches are copied; 24-token drafts were no faster
+# (docs/phase24-assembly-kernels.md). size-m must be at least size-n or nothing is ever drafted. Without the library file
+# the server still starts, with llama.cpp's own kernels.
 #   sudo cp llama-qwen4.service /etc/systemd/system/ && sudo systemctl daemon-reload
 #   sudo systemctl start llama-qwen4        (tools/linuxpc/llm-switch.sh qwen4)
 [Unit]
@@ -21,11 +28,12 @@ Conflicts=llama-inkling.service
 
 [Service]
 User=base
-ExecStart=/home/base/src-master/m3/build/bin/llama-server \
+ExecStart=/usr/bin/env LD_PRELOAD=/home/base/.local/lib/libasmkernels.so /home/base/src-master/m3/build/bin/llama-server \
   -m /home/base/models/qwen4-35b-a3b/Qwen4-35B-A3B-UD-Q2_K_XL-00001-of-00002.gguf --alias qwen4-35b-a3b \
-  --host 0.0.0.0 --port 8080 -ngl 99 -fa on -c 81920 -np 1 -b 2048 -ub 512 \
+  --host 0.0.0.0 --port 8080 -ngl 99 -fa on -c 81920 -np 1 -b 2048 -ub 256 \
   -ctk q8_0 -ctv q8_0 --cache-ram 0 -ctxcp 3 --load-mode mmap --lazy-mode on \
   --slot-save-path /home/base/.local/share/llama-qwen4/slots/ \
+  --spec-type ngram-simple --spec-ngram-simple-size-n 8 --spec-ngram-simple-size-m 8 \
   -ot per_layer_token_embd=CPU -cmoe
 # keep the slot (conversation cache and checkpoints) across restarts and switches
 ExecStartPost=/home/base/moe-bench/llama-inkling-slot.sh restore /home/base/.local/share/llama-qwen4/slots

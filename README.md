@@ -67,8 +67,9 @@ run-time LoRA costs 42 to 44% ([details](docs/phase23-abliteration.md)).
 
 Phase 24 wrote AVX-512 assembly for the three CPU kernels Qwen4's experts use: 1.6 to 2.9 times faster on a core, the
 same bits out, and generation 10 to 20% faster (28.7 to about 33 tokens/s), where the RAM becomes the limit. Steps of
-several tokens got cheap enough that drafting from the conversation's own text roughly doubles code edits (33 to 61-71
-tokens/s) ([details](docs/phase24-assembly-kernels.md), [harness](tools/asm/)). Not in the service yet.
+several tokens also got cheap enough to draft from the conversation's own text: 1 to 9% on short edits made through
+tool calls, more when long stretches are copied. The service runs both: edits and answers are written 22% or more
+faster than before, the summary of a 53,000-token thread 11% ([details](docs/phase24-assembly-kernels.md), [harness](tools/asm/)).
 
 **What's left to do**, written as tasks another agent can pick up: [docs/next-work.md](docs/next-work.md).
 
