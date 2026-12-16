@@ -151,7 +151,8 @@ or lookups of 16 and drafts of 8, nothing was ever drafted.
 
 ## In the service
 
-`tools/linuxpc/llama-qwen4.service` loads the library and drafts 8 tokens. `service_check.py` on the service before
+`tools/linuxpc/llama-qwen4.service` loads the library and drafts 8 tokens, and later the same day moved to the build
+with the [patch below](#drafts-that-are-decoded-twice-and-the-patch). This section is from before that. `service_check.py` on the service before
 the change, with the kernels alone (a server of its own, same settings), and on the changed service; 3 seeds short
 and 2 at 30,000 tokens:
 
@@ -228,7 +229,12 @@ switched on and no drafts, all 960 rows are identical to a context without it.
 The patched build can't load a conversation saved by the old one, so the first message after a switch is read again
 from the start.
 
-To undo the service's change, take `/usr/bin/env LD_PRELOAD=...` and the `--spec` line out of the unit and restart the service.
+The service runs this build (`m4`) since 16 December. Checked there after the switch: 8 of 8 edits right, short ones at
+37 to 41 t/s and the two behind 30,000 tokens at 33 and 37. With 74,000 tokens in the thread it read the prompt at
+134 t/s and copied and explained a function at 34. Peak VRAM was 3,631 MiB, and the thread survived a restart.
+
+To undo the patch, point the unit at the `m3` build again. To undo the rest, take `/usr/bin/env LD_PRELOAD=...` and
+the `--spec` line out of it. Then restart the service.
 
 ## Not measured
 
