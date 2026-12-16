@@ -1,0 +1,34 @@
+From a34a636923af4379395d0b8cead3bde767657bb9 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Wed, 16 Dec 2026 12:44:35 -0500
+Subject: [PATCH] common : roll back drafts from ngram-simple instead of
+ restoring a checkpoint
+
+---
+ common/common.h | 10 +++++++++-
+ 1 file changed, 9 insertions(+), 1 deletion(-)
+
+diff --git a/common/common.h b/common/common.h
+index f4b29ec..070a4d2 100644
+--- a/common/common.h
++++ b/common/common.h
+@@ -425,7 +425,15 @@ struct common_params_speculative {
+                    t == COMMON_SPECULATIVE_TYPE_DRAFT_LILICORR;
+         });
+ 
+-        return needs_rs_seq ? draft.n_max : 0u;
++        uint32_t res = needs_rs_seq ? draft.n_max : 0u;
++
++        // drafts from the context are rolled back too: without this, a partially accepted draft restores a
++        // checkpoint of the recurrent state and decodes the accepted tokens a second time
++        if (std::find(types.begin(), types.end(), COMMON_SPECULATIVE_TYPE_NGRAM_SIMPLE) != types.end()) {
++            res = std::max(res, (uint32_t) ngram_simple.size_m);
++        }
++
++        return res;
+     }
+ };
+ 
+-- 
+2.53.0
+

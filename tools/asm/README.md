@@ -14,11 +14,13 @@ bash ab-server.sh                          # the real server with and without ou
 bash batch-curve.sh                        # what a step of 1 to 8 tokens costs
 bash draft-test.sh                         # drafting from the conversation's own text, greedy
 bash draft-lengths.sh                      # draft lengths on edits made through tool calls, 8 seeds
+bash ab-edits.sh                           # engine, kernels, drafts, drafts with the rollback patch; 2.5 hours
+bash rollback-check.sh                     # do undone drafts leave anything in the model's state
 bash gpu-kernels.sh                        # GPU time per kernel, with Nsight Systems
 LD_PRELOAD=$PWD/build/libasmkernels.so ASM_KERNELS=iq3_xxs:vbmi llama-server ...     # only some of them
 ```
 
-The five scripts stop the LLM service and start it again when they end. `service_check.py` runs the same edits against
+The scripts stop the LLM service and start it again when they end. `service_check.py` runs the same edits against
 a server that is already up, and is what we ran on the service before and after the change.
 
 ## Adding a kernel

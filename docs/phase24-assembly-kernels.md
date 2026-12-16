@@ -4,11 +4,15 @@
 service runs it: 81,920 tokens of context, `-ub 256`, every expert in host RAM. The question came from
 [mlx-asm](https://github.com/lintware/mlx-asm), an engine written in assembly and Metal: is there anything in
 that approach for this machine? Yes, in two steps. Hand-written AVX-512 kernels for the three formats its
-experts use make generation 10 to 20% faster with the same answers. And they make checking several tokens at
-once cheap enough to draft from text already in the conversation. A first test with greedy answers had drafting
-double the speed of code edits; with the model's own sampling and edits made through tool calls it adds 1 to 9% on
-short edits, and more when long stretches are copied. The service runs both since the same day, with 8-token drafts
-([below](#in-the-service)).
+experts use make generation 14 to 21% faster with the same answers. And they make checking several tokens at
+once cheap enough to draft from text already in the conversation, which adds another 11% on short code edits and
+29% on edits behind a long thread. The service runs both since the same day, with 8-token drafts
+([below](#in-the-service)). A balanced comparison afterwards found that llama.cpp decodes many of those drafts
+twice; a patch of one function makes it 22% and 34% ([below](#four-setups-balanced)). The service doesn't run that
+patch yet.
+
+An earlier version of this page gave drafting 1 to 9% on short edits. That came from one function to rename and one
+to comment; with two of each the gain is larger.
 
 ## Where the CPU's time went
 
@@ -99,6 +103,9 @@ laptop (`batch-curve.sh`: real code read T tokens at a time, so neighbours share
 | 6 | 114.3 ms | 69.0 ms |
 | 8 | 140.7 ms | 86.3 ms |
 
+A repeat the same day, from a fresh clone of this repo, gave 30.9 and 27.8 ms for one token and 141.1 and 84.8 ms for
+eight. Single-token steps with our kernels vary the most, 25 to 28 ms.
+
 Another token in a step costs about 9 ms with our kernels and 16 without. An expert that two tokens share is
 read from RAM once, so the second token costs mostly arithmetic.
 
@@ -137,7 +144,7 @@ compares the file with the right one. Two edits with 8 seeds each, our kernels i
 | 16 tokens, lookup of 16 | 34.2 | 35.4 | 54% | 16/16 |
 | 24 tokens | 34.0 | 35.3 | 42% | 15/16 |
 
-Thinking is most of the output and gives little to copy, and a draft that fails costs up to 9 ms a token. 8 was the
+Thinking is most of the output and gives little to copy, and a draft that fails still has to be paid for. 8 was the
 best setting and 24 no better than none on the rename. The one wrong edit is a run of 14,413 tokens that lost its way;
 one case doesn't show that the draft length caused it. The lookup length is also the shortest draft: with drafts of 4,
 or lookups of 16 and drafts of 8, nothing was ever drafted.
@@ -166,15 +173,72 @@ passed before and after (21.5 and 23.8 t/s; reading the prompt stays at 132 t/s)
 One check, two file reads and then 37 x 1024 x 1024, fails now and then: the model writes 39,845,888. That is the
 model and not this change: 9 of 20 runs without drafting and 7 of 20 with 24-token drafts.
 
-To undo it, take `/usr/bin/env LD_PRELOAD=...` and the `--spec` line out of the unit and restart the service.
+## Four setups, balanced
+
+The table above has few runs, taken one setup after the other. `ab-edits.sh` runs engine, kernels, drafts and drafts
+with the patch below, then the same in reverse order with new seeds, so that a warm cache or a warm laptop favours
+nobody. Two functions to rename in and two to comment, 24 edits in a short thread and 16 behind 30,000 tokens for
+each setup, and 4 questions. Tokens divided by time over all runs of a row, with the slowest and fastest run:
+
+| | llama.cpp | Our kernels | and 8-token drafts | and the rollback patch |
+|---|---:|---:|---:|---:|
+| Edits, short thread | 28.7 t/s (27.9-29.4) | 33.8 (31.5-34.4) | 37.5 (33.5-43.8) | 41.3 (34.2-49.4) |
+| Edits behind 30,000 tokens | 24.6 (24.2-25.0) | 28.0 (27.8-28.2) | 36.2 (29.9-44.4) | 37.6 (31.1-43.7) |
+| A question | 27.8 (27.1-27.9) | 33.6 (32.9-34.0) | 33.4 (32.9-33.6) | 32.7 (32.3-33.0) |
+| Edits that came out right | 39 of 40 | 39 of 40 | 40 of 40 | 40 of 40 |
+
+- **The kernels** wrote the same text as llama.cpp's in all 44 runs, word for word, and were faster in all 44. The
+  gain is 18% on short threads, 14% behind 30,000 tokens, 21% on questions. It is about 5 ms
+  a token in a short and in a long thread; behind the long one a token takes longer to begin with. The one wrong edit is the same in both: the model decides
+  it has no tools and answers with the code instead.
+- **Drafts** change the sampled text (10 of 44 runs came out the same as without), so these are partly other answers.
+  In those 10 the gain is 12 to 39%, with nothing else different. Of the drafted tokens 74% were accepted.
+- The gain depends on the edit. In short threads one rename got 5% (65% of its drafts accepted), the other 20% (74%).
+
+## Drafts that are decoded twice, and the patch
+
+A step with an 8-token draft took about 140 ms in those runs, where the step table says about 95. Qwen4 has a recurrent
+state besides its KV cache, and tokens can't simply be deleted from it. llama.cpp can undo a few tokens of such a
+state (`n_rs_seq`), but asks for it only when a draft model or the model's own predictor makes the drafts. With drafts
+from the conversation the server copies the state before every draft, and when some of the draft was wrong it puts the
+copy back and decodes the accepted tokens a second time.
+
+The [patch](../patches/master-59b716523/0001-common-roll-back-drafts-from-ngram-simple-instead-of.patch) asks for it
+with `ngram-simple` too. A drafted step in a short thread then takes about 97 ms (fitted from the 24 runs; 92 to 111
+when one seed is left out). With about 33 ms for a plain step, a draft of 8 pays once 2 of its tokens are right;
+before it took 3 to 4. On average 5.7 were. Against drafts without the patch it was faster in 38 of 40 edits (median 11 to 12%) and
+2% slower on questions, which hardly draft. The long-thread row of the table shows only 4% because one run without the
+patch copied far more text than its counterpart. It adds about 14 MiB of VRAM.
+
+**Does the undo leave anything behind?** llama.cpp marks it experimental and we found no test for it there, so
+`rollback-check.sh` walks 4 texts of 240 tokens with 8-token drafts of which 0 to 8 are right, and compares the
+predictions after every token. Steps of different sizes round differently, so the yardstick is the same walk
+with only the right tokens in the drafts, in a context without the undo:
+
+| Compared with one token at a time | Same first choice | KL divergence, median | mean | 99% |
+|---|---:|---:|---:|---:|
+| Only right tokens drafted, no undo | 954 of 960 | 3.0e-5 | 1.9e-3 | 2.9e-2 |
+| Wrong tokens drafted and undone | 949 of 960 | 3.8e-5 | 2.7e-3 | 4.2e-2 |
+| Wrong tokens left in, on purpose | 896 of 960 | 1.8e-1 | 3.8e-1 | 3.7 |
+
+Undone drafts sit at the level of the rounding; a state that kept the wrong tokens would be thousands of times
+further off. It isn't exact: no row is identical to the last bit, with or without wrong tokens. With the undo
+switched on and no drafts, all 960 rows are identical to a context without it.
+
+The patched build can't load a conversation saved by the old one, so the first message after a switch is read again
+from the start.
+
+To undo the service's change, take `/usr/bin/env LD_PRELOAD=...` and the `--spec` line out of the unit and restart the service.
 
 ## Not measured
 
-- More than two runs a side of the server comparison, and more than 3 seeds of the service before the change.
+- Draft lengths other than 8 and 24 with the patch. 24 was slower than 8 in a quick test (3 seeds, renames 35 to 37 t/s
+  against 39 to 40).
+- The rollback check behind a long thread; it uses 700 tokens of context.
 - A real editor session; the edits above are scripted.
 - Lookups shorter than 8, or a controller that stops drafting when drafts fail.
 - Qwen4's own next-token predictor with the new kernels. Phase 21 got 39% of its drafts accepted before it ran out
-  of VRAM; by the step table above that is about break-even.
+  of VRAM; by the step table above that is close to break-even.
 - Inkling's format (NVFP4) has no kernel here. Its CPU work is already at the RAM's limit.
 
 ## To repeat
@@ -185,5 +249,7 @@ MODEL=$(ls ~/models/qwen4-35b-a3b/*00001*.gguf) build/harness check
 build/harness bench && build/harness token ~/models/qwen4-35b-a3b/*00001*.gguf
 bash ab-server.sh; bash batch-curve.sh; bash gpu-kernels.sh; bash draft-test.sh   # each stops the service and restarts it
 bash draft-lengths.sh
-python3 service_check.py 8080 ~/src/llama.cpp/ggml/src/ggml-backend.cpp long-source.cpp out.json   # the running service
+python3 service_check.py 8080 ~/src/llama.cpp/ggml/src long-source.cpp out.json   # the running service
+bash build-master.sh m4 copies anchor readahead rollback   # tools/linuxpc; the build with the patch
+bash ab-edits.sh; bash rollback-check.sh                   # 2.5 hours; 5 minutes
 ```

@@ -19,7 +19,7 @@ run() {   # NAME SLIP_RUNS args...
   local pid=$!
   for i in $(seq 1 120); do curl -sf -m 2 localhost:$port/health > /dev/null && break; kill -0 $pid 2>/dev/null || break; sleep 1; done
   echo "=== $name $*"
-  SEEDS=8 python3 service_check.py $port ~/src/llama.cpp/ggml/src/ggml-backend.cpp ~/moe-bench/long-source.cpp $out/len-$name.json > $out/len-$name.txt
+  SEEDS="1 2 3 4 5 6 7 8" LONG_SEEDS= QUESTION_SEEDS= python3 service_check.py $port ~/src/llama.cpp/ggml/src ~/moe-bench/long-source.cpp $out/len-$name.json > $out/len-$name.txt
   python3 - $out/len-$name.json <<'PY'
 import json, sys
 R = json.load(open(sys.argv[1]))
