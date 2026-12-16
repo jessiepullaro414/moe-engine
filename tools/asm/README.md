@@ -1,0 +1,37 @@
+# Assembly kernels and the harness that runs them
+
+Hand-written x86-64 (AVX-512 VBMI, VNNI, GFNI) versions of the CPU kernels that Qwen4's experts spend their time
+in, and a harness that checks them, times them and runs them inside an unmodified llama.cpp. Results and
+background: [phase 24](../../docs/phase24-assembly-kernels.md).
+
+```bash
+make LLAMA=~/src-master/m3                 # a llama.cpp tree with its build in build/bin
+build/harness list
+MODEL=model.gguf build/harness check       # bit for bit against the engine's kernels; exit 1 if any row differs
+build/harness bench                        # one core: cycles, instructions and port uops per 256-weight block
+build/harness token model.gguf             # the expert products of generated tokens, all threads, from the file
+bash ab-server.sh                          # the real server with and without our kernels
+bash batch-curve.sh                        # what a step of 1 to 8 tokens costs
+bash draft-test.sh                         # drafting from the conversation's own text
+bash gpu-kernels.sh                        # GPU time per kernel, with Nsight Systems
+LD_PRELOAD=$PWD/build/libasmkernels.so ASM_KERNELS=iq3_xxs:vbmi llama-server ...     # only some of them
+```
+
+The four scripts stop the LLM service and start it again when they end.
+
+## Adding a kernel
+
+Put a `.S` file in `kernels/` with a line `KERNEL type, variant` (Intel syntax, ggml's `vec_dot` arguments, see
+`common.inc`). The Makefile finds it; `check` and `bench` then include it next to the engine's. A new tensor type
+also needs its block size and symbol in `TYPES` (`harness.h`) and a `WRAP` line in `preload.c`.
+
+A variant called `vbmi` is the one `token` and `preload.c` use by default.
+
+## What the checks cover
+
+`check` compares the result's 32 bits with the engine's own function, loaded from its `libggml-cpu.so`: every
+value of every byte of a block, 200,000 random rows of 256 to 2,048 weights that end at an unmapped page (so a
+read past the end crashes), activations at both extremes, and 2,000 rows of every matching tensor in `MODEL`.
+
+`token` draws 8 experts a layer out of 64, so that the experts stay in the page cache but not in the CPU's. It
+splits rows over threads as ggml does and leaves out quantizing the activations.
