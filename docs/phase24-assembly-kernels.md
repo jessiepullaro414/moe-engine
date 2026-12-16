@@ -6,10 +6,9 @@ service runs it: 81,920 tokens of context, `-ub 256`, every expert in host RAM. 
 that approach for this machine? Yes, in two steps. Hand-written AVX-512 kernels for the three formats its
 experts use make generation 14 to 21% faster with the same answers. And they make checking several tokens at
 once cheap enough to draft from text already in the conversation, which adds another 11% on short code edits and
-29% on edits behind a long thread. The service runs both since the same day, with 8-token drafts
-([below](#in-the-service)). A balanced comparison afterwards found that llama.cpp decodes many of those drafts
-twice; a patch of one function makes it 22% and 34% ([below](#four-setups-balanced)). The service doesn't run that
-patch yet.
+29% on edits behind a long thread. A balanced comparison afterwards found that llama.cpp decodes many of those drafts
+twice; a patch of one function makes it 22% and 34% ([below](#four-setups-balanced)). The service runs all of it since
+the same day, with 8-token drafts.
 
 An earlier version of this page gave drafting 1 to 9% on short edits. That came from one function to rename and one
 to comment; with two of each the gain is larger.
