@@ -3,6 +3,7 @@
 // As IQ3_XXS, with nine-bit indexes (a 512-entry table), plain sign bits, and weights 1..15 that are the nibbles.
 #include "common.inc"
 #include "iq3.inc"
+#include "multi.inc"
 
     .section .rodata
 #include "tables.inc"
@@ -11,6 +12,9 @@ idx_order:   .long 0,4,8,12, 1,5,9,13, 2,6,10,14, 3,7,11,15
 nib_shift:   .long 0,4,8,12,16,20,24,28
 dec_lo:      .byte 0,0,0,0,0x08,0x04,0x02,0x01
 dec_hi:      .byte 0,0,0,0,0x80,0x40,0x20,0x10
+one:         .long 1
+fifteen:     .long 15
+PAIR_TABLES
 
 // out = 512-byte table lookup: t0..t3 hold the even 64-byte pieces, the odd ones come from memory
 .macro LUT512 out, tab, t0, t1, t2, t3
@@ -85,4 +89,57 @@ KERNEL iq3_s, vbmi
     vmovss  [rsi], xmm0
     vzeroupper
     ret
+
+// ---- several tokens ----
+.macro MULTI_S n
+MULTI_BEGIN iq3_s, \n
+    MULTI_PROLOGUE \n
+    vmovdqa64 zmm16, [rip + iq3s_a]
+    vmovdqa64 zmm17, [rip + iq3s_a + 128]
+    vmovdqa64 zmm18, [rip + iq3s_a + 256]
+    vmovdqa64 zmm19, [rip + iq3s_a + 384]
+    vmovdqa64 zmm20, [rip + iq3s_b]
+    vmovdqa64 zmm21, [rip + iq3s_b + 128]
+    vmovdqa64 zmm22, [rip + iq3s_b + 256]
+    vmovdqa64 zmm23, [rip + iq3s_b + 384]
+    vpbroadcastq zmm24, [rip + dec_lo]
+    vpbroadcastq zmm25, [rip + dec_hi]
+    vmovdqa64 ymm27, [rip + nib_shift]
+    vmovdqa64 zmm31, [rip + idx_order]
+    test    edi, edi
+    jz      2f
+    .p2align 5
+1:
+    vmovdqu8 zmm0, [rsi + 2]
+    kmovq   k6, [rsi + 66]
+    vpmovb2m k1, zmm0
+    LUT512  zmm1, iq3s_a, zmm16, zmm17, zmm18, zmm19
+    LUT512  zmm2, iq3s_b, zmm20, zmm21, zmm22, zmm23
+    vpermd  zmm1, zmm31, zmm1
+    vpermd  zmm2, zmm31, zmm2
+    UNPACK_WEIGHTS 0
+    vpbroadcastd ymm0, dword ptr [rsi + 106]
+    vpsrlvd ymm0, ymm0, ymm27
+    vpandd  ymm0, ymm0, dword ptr [rip + fifteen] {1to8}
+    vpaddd  ymm0, ymm0, ymm0
+    vpord   ymm0, ymm0, dword ptr [rip + one] {1to8}
+    kmovq   k2, [rsi + 74]
+    kmovq   k3, [rsi + 82]
+    kmovq   k4, [rsi + 90]
+    kmovq   k5, [rsi + 98]
+    kmovq   k6, [rip + high_words]
+    PAIR_SCALES
+    BLOCK_SCALE
+    ALL_TOKENS \n, DOTS3
+    add     rsi, 110
+    add     rax, Y_SIZE
+    dec     edi
+    jnz     1b
+2:
+    MULTI_EPILOGUE \n
+.endm
+    .irp n, 2, 3, 4, 5, 6, 7, 8
+    MULTI_S \n
+    .endr
+
     .section .note.GNU-stack,"",@progbits

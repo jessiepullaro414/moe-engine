@@ -24,6 +24,18 @@ static const kernel KERNELS[] = {
 #undef KERNEL
 enum { NKERNELS = sizeof(KERNELS) / sizeof(KERNELS[0]) };
 
+// one row against 2 to 8 tokens (kernels/multi.inc): the out[i] are the bits the one-token kernels give
+typedef void (*multi_t)(int blocks, const void * x, const q8k * const * y, float * out);
+enum { MULTI_MAX = 8 };
+#define M1(t, n) void vm_##t##__##n(int, const void *, const q8k * const *, float *);
+#define MULTI(t) M1(t, 2) M1(t, 3) M1(t, 4) M1(t, 5) M1(t, 6) M1(t, 7) M1(t, 8)
+MULTI(iq3_xxs) MULTI(iq3_s) MULTI(iq4_xs)
+#undef MULTI
+#define MULTI(t) { NULL, NULL, vm_##t##__2, vm_##t##__3, vm_##t##__4, vm_##t##__5, vm_##t##__6, vm_##t##__7, vm_##t##__8 }
+static const multi_t MULTIS[NTYPES][MULTI_MAX + 1] = { MULTI(iq3_xxs), MULTI(iq3_s), MULTI(iq4_xs) };   // as TYPES
+#undef MULTI
+#undef M1
+
 static inline int cpu_ok(void) {
     __builtin_cpu_init();
     return __builtin_cpu_supports("avx512bw") && __builtin_cpu_supports("avx512vl") && __builtin_cpu_supports("avx512vbmi") &&

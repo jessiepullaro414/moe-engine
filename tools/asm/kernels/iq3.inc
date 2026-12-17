@@ -28,3 +28,62 @@
     vpbroadcastd zmm8 {k7}, dword ptr [rsp - 92 + 8*\q]
     vpdpwssd zmm15, zmm3, zmm8
 .endm
+
+// ---- several tokens (multi.inc) ----
+// One token: zmm4-7 = weights, k2-k5 = signs. The four-way sums fit an int16 (above), so those of two quarters go in
+// the two halves of each int32 and one vpdpwssd scales and adds both: 6 uops on port 0 a token and block, not 8.
+// zmm11, zmm12 = scales of quarters 0|1 and 2|3 in the same layout, k6 = the upper int16s, zmm9 = moves lower to upper.
+.macro DOTS3 out, y
+    vmovdqu8 zmm0, [\y + rax + Y_QS]
+    vpsubb  zmm0 {k2}, zmm26, zmm0
+    vpxord  zmm1, zmm1, zmm1
+    vpdpbusd zmm1, zmm4, zmm0
+    vmovdqu8 zmm0, [\y + rax + Y_QS + 64]
+    vpsubb  zmm0 {k3}, zmm26, zmm0
+    vpxord  zmm2, zmm2, zmm2
+    vpdpbusd zmm2, zmm5, zmm0
+    vpshufb zmm1 {k6}, zmm2, zmm9
+    vpxord  \out, \out, \out
+    vpdpwssd \out, zmm1, zmm11
+    vmovdqu8 zmm0, [\y + rax + Y_QS + 128]
+    vpsubb  zmm0 {k4}, zmm26, zmm0
+    vpxord  zmm1, zmm1, zmm1
+    vpdpbusd zmm1, zmm6, zmm0
+    vmovdqu8 zmm0, [\y + rax + Y_QS + 192]
+    vpsubb  zmm0 {k5}, zmm26, zmm0
+    vpxord  zmm2, zmm2, zmm2
+    vpdpbusd zmm2, zmm7, zmm0
+    vpshufb zmm1 {k6}, zmm2, zmm9
+    vpdpwssd \out, zmm1, zmm12
+.endm
+// ymm0 = the eight scales (int32, one per 32 weights) -> zmm11, zmm12
+.macro PAIR_SCALES
+    vmovdqa64 zmm11, [rip + scales01]
+    vmovdqa64 zmm12, [rip + scales23]
+    vmovdqa64 zmm9, [rip + low_to_high]
+    vpermw  zmm11, zmm11, zmm0
+    vpermw  zmm12, zmm12, zmm0
+.endm
+.macro BLOCK_SCALE
+    vpbroadcastw ymm10, word ptr [rsi]
+    vcvtph2ps zmm10, ymm10
+.endm
+.macro PAIR_TABLES
+    .p2align 6
+scales01:    .rept 8
+             .short 0, 4
+             .endr
+             .rept 8
+             .short 2, 6
+             .endr
+scales23:    .rept 8
+             .short 8, 12
+             .endr
+             .rept 8
+             .short 10, 14
+             .endr
+low_to_high: .rept 4
+             .byte 0,0,0,1, 0,0,4,5, 0,0,8,9, 0,0,12,13
+             .endr
+high_words:  .quad 0xcccccccccccccccc
+.endm

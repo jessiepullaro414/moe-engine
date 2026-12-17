@@ -3,8 +3,14 @@
 //   LD_PRELOAD=build/libasmkernels.so llama-server ...
 //   ASM_KERNELS=iq3_xxs:vbmi,iq3_s:vbmi     which to swap (default: the variant "vbmi" of every type)
 //   ASM_KERNELS=none                        loaded, but the engine's own kernels run (the control arm)
+// A llama.cpp with our patch expert-tiles also hands over tiles of 16 rows and several tokens, for the kernels that
+// take 2 to 8 tokens at once. Without the patch nothing calls ggml_vec_dot_tile and all else works as before.
+//   ASM_MULTI=0                             refuse the tiles (the control arm)
+//   ASM_HIST=1                              count how many tokens share an expert; printed at exit
 #define _GNU_SOURCE
 #include <dlfcn.h>
+#include <stdatomic.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -43,3 +49,40 @@ static void resolve(int t) {
 WRAP(0, ggml_vec_dot_iq3_xxs_q8_K)
 WRAP(1, ggml_vec_dot_iq3_s_q8_K)
 WRAP(2, ggml_vec_dot_iq4_xs_q8_K)
+
+// n weights a row, nx rows of x that lie bx bytes apart, ny tokens; dst[j][i] = x row i . y[j]. False: not done, do it yourself.
+static atomic_int tiles;            // 0 not decided, 1 on, 2 off
+static atomic_long hist[33];
+static void print_hist(void) {
+    double all = 0; for (int i = 1; i < 33; i++) all += i * (double) hist[i];
+    fprintf(stderr, "asm kernels: products by tokens that share the expert\n");
+    for (int i = 1; i < 33; i++) if (hist[i]) fprintf(stderr, "  %2d%s %5.1f%%\n", i, i == 32 ? "+" : " ", 100 * i * hist[i] / all);
+}
+__attribute__((visibility("default")))
+bool ggml_vec_dot_tile(int type, int n, const void * x, size_t bx, int nx, const void * const * y, int ny, float * const * dst) {
+    int on = atomic_load_explicit(&tiles, memory_order_relaxed);
+    if (__builtin_expect(!on, 0)) {
+        const char * multi = getenv("ASM_MULTI"), * want = getenv("ASM_KERNELS");
+        on = cpu_ok() && !(multi && !atoi(multi)) && !want ? 1 : 2;
+        int none = 0;
+        if (atomic_compare_exchange_strong(&tiles, &none, on)) {
+            fprintf(stderr, "asm kernels: several tokens at once: %s\n", on == 1 ? "on" : "off");
+            if (getenv("ASM_HIST")) { hist[0] = 1; atexit(print_hist); }
+        }
+    }
+    if (atomic_load_explicit(&hist[0], memory_order_relaxed)) atomic_fetch_add(&hist[ny < 32 ? ny : 32], nx);
+    if (on != 1 || ny < 2 || n % QK) return false;
+    int t = 0; while (t < NTYPES && TYPES[t].ggml_type != type) t++;
+    if (t == NTYPES) return false;
+    for (int j = 0; j < ny; ) {
+        int c = ny - j;                                             // 9 is 5 + 4 and not 8 + 1: one alone costs the most
+        if (c > MULTI_MAX) c = c < 2 * MULTI_MAX ? (c + 1) / 2 : MULTI_MAX;
+        for (int i = 0; i < nx; i++) {
+            float out[MULTI_MAX];
+            MULTIS[t][c](n / QK, (const char *) x + i * bx, (const q8k * const *) y + j, out);
+            for (int k = 0; k < c; k++) dst[j + k][i] = out[k];
+        }
+        j += c;
+    }
+    return true;
+}

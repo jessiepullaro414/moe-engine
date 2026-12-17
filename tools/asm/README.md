@@ -2,19 +2,23 @@
 
 Hand-written x86-64 (AVX-512 VBMI, VNNI, GFNI) versions of the CPU kernels that Qwen4's experts spend their time
 in, and a harness that checks them, times them and runs them inside an unmodified llama.cpp. Results and
-background: [phase 24](../../docs/phase24-assembly-kernels.md).
+background: [phase 24](../../docs/phase24-assembly-kernels.md), and [phase 25](../../docs/phase25-several-tokens-at-once.md)
+for the kernels that take 2 to 8 tokens at once.
 
 ```bash
 make LLAMA=~/src-master/m3                 # a llama.cpp tree with its build in build/bin
 build/harness list
 MODEL=model.gguf build/harness check       # bit for bit against the engine's kernels; exit 1 if any row differs
 build/harness bench                        # one core: cycles, instructions and port uops per 256-weight block
+build/harness multi                        # one core: a row against 1 to 8 tokens
 build/harness token model.gguf             # the expert products of generated tokens, all threads, from the file
 bash ab-server.sh                          # the real server with and without our kernels
 bash batch-curve.sh                        # what a step of 1 to 8 tokens costs
 bash draft-test.sh                         # drafting from the conversation's own text, greedy
 bash draft-lengths.sh                      # draft lengths on edits made through tool calls, 8 seeds
 bash ab-edits.sh                           # engine, kernels, drafts, drafts with the rollback patch; 2.5 hours
+bash multi-server.sh                       # prompts and steps with the several-token kernels (build m5)
+bash kld-route.sh                          # do prompts computed on the CPU give the same predictions
 bash rollback-check.sh                     # do undone drafts leave anything in the model's state
 bash gpu-kernels.sh                        # GPU time per kernel, with Nsight Systems
 LD_PRELOAD=$PWD/build/libasmkernels.so ASM_KERNELS=iq3_xxs:vbmi llama-server ...     # only some of them
@@ -28,6 +32,10 @@ a server that is already up, and is what we ran on the service before and after 
 Put a `.S` file in `kernels/` with a line `KERNEL type, variant` (Intel syntax, ggml's `vec_dot` arguments, see
 `common.inc`). The Makefile finds it; `check` and `bench` then include it next to the engine's. A new tensor type
 also needs its block size and symbol in `TYPES` (`harness.h`) and a `WRAP` line in `preload.c`.
+
+The kernels for several tokens (`vm_<type>__2` to `__8`, `multi.inc`) have their own arguments and are listed in
+`MULTIS` (`harness.h`). llama.cpp calls them only with the patch `tiles` (`build-master.sh`); `ASM_MULTI=0` turns them
+off, and so does setting `ASM_KERNELS`.
 
 A variant called `vbmi` is the one `token` and `preload.c` use by default.
 

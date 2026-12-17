@@ -4,6 +4,7 @@
 // block are looked up at once in registers (the table is 2 x 256 bytes once each weight is packed in a nibble).
 #include "common.inc"
 #include "iq3.inc"
+#include "multi.inc"
 
     .section .rodata
 #include "tables.inc"
@@ -17,6 +18,8 @@ sign_fields: .rept 4
 dec_lo:      .byte 0,0,0x04,0x02,0x01,0,0x08,0
 dec_hi:      .byte 0,0,0x40,0x20,0x10,0,0x80,0
 quarter:     .float 0.25
+one:         .long 1
+PAIR_TABLES
 
 .macro XXS_SIGNS_AND_SCALES
     vmovdqu ymm0, [rcx + 66]
@@ -127,4 +130,65 @@ KERNEL iq3_xxs, gather
     vmovss  [rsi], xmm0
     vzeroupper
     ret
+
+// ---- several tokens ----
+.macro MULTI_XXS n
+MULTI_BEGIN iq3_xxs, \n
+    MULTI_PROLOGUE \n
+    vmovdqa64 zmm16, [rip + iq3xxs_a]
+    vmovdqa64 zmm17, [rip + iq3xxs_a + 64]
+    vmovdqa64 zmm18, [rip + iq3xxs_a + 128]
+    vmovdqa64 zmm19, [rip + iq3xxs_a + 192]
+    vmovdqa64 zmm20, [rip + iq3xxs_b]
+    vmovdqa64 zmm21, [rip + iq3xxs_b + 64]
+    vmovdqa64 zmm22, [rip + iq3xxs_b + 128]
+    vmovdqa64 zmm23, [rip + iq3xxs_b + 192]
+    vpbroadcastq zmm24, [rip + dec_lo]
+    vpbroadcastq zmm25, [rip + dec_hi]
+    vmovdqa64 ymm27, [rip + sign_fields]
+    vmovdqa64 zmm28, [rip + even_signs]
+    vmovdqa64 zmm29, [rip + even_signs + 64]
+    vmovdqa64 zmm31, [rip + idx_order]
+    kmovq   k6, [rip + high_words]
+    test    edi, edi
+    jz      2f
+    .p2align 5
+1:
+    vpermd  zmm0, zmm31, [rsi + 2]
+    vpmovb2m k1, zmm0
+    vmovdqa64 zmm1, zmm0
+    vmovdqa64 zmm2, zmm0
+    vmovdqa64 zmm3, zmm0
+    vpermi2b zmm1, zmm16, zmm17
+    vpermi2b zmm3, zmm18, zmm19
+    vpermi2b zmm2, zmm20, zmm21
+    vpermi2b zmm0, zmm22, zmm23
+    vmovdqu8 zmm1 {k1}, zmm3
+    vmovdqu8 zmm2 {k1}, zmm0
+    UNPACK_WEIGHTS 4
+    vmovdqu ymm0, [rsi + 66]
+    vpmultishiftqb ymm1, ymm27, ymm0
+    vpermi2b zmm1, zmm28, zmm29             // 32 bytes of signs
+    vpsrld  ymm0, ymm0, 28
+    vpaddd  ymm0, ymm0, ymm0
+    vpord   ymm0, ymm0, dword ptr [rip + one] {1to8}
+    vmovdqu [rsp - 64], ymm1
+    kmovq   k2, [rsp - 64]
+    kmovq   k3, [rsp - 56]
+    kmovq   k4, [rsp - 48]
+    kmovq   k5, [rsp - 40]
+    PAIR_SCALES
+    BLOCK_SCALE
+    ALL_TOKENS \n, DOTS3
+    add     rsi, 98
+    add     rax, Y_SIZE
+    dec     edi
+    jnz     1b
+2:
+    MULTI_EPILOGUE \n, quarter
+.endm
+    .irp n, 2, 3, 4, 5, 6, 7, 8
+    MULTI_XXS \n
+    .endr
+
     .section .note.GNU-stack,"",@progbits

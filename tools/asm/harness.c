@@ -3,6 +3,7 @@
 //   harness check [type]              bit for bit against the engine's kernel, on hard and random blocks and,
 //                                     with MODEL=file.gguf, on real rows
 //   harness bench [type]              one core, data in L1 and in L2: cycles, instructions, port 0 and 5 uops
+//   harness multi [type]              one core: a row against 1 to 8 tokens, cycles per token
 //   harness token MODEL.gguf [-t 1,2,4,6,8] [-n tokens]
 //                                     the expert products of generated tokens, from the real file, as ggml threads them
 #define _GNU_SOURCE
@@ -167,6 +168,38 @@ static int check(const char * only, const char * model) {
                KERNELS[k].type, KERNELS[k].variant, bad ? "FAIL" : "ok  ", n, real, bad, worst);
         failed += bad != 0 || worst > 1e-6;
     }
+    // the several-token kernels: every output against the engine's kernel for that token alone
+    for (int t = 0; t < NTYPES; t++) {
+        if (only && strcmp(only, TYPES[t].name)) continue;
+        const int sz = TYPES[t].block; long bad = 0, n = 0, real = 0;
+        uint8_t * x = guarded(sz * 8); q8k * y[MULTI_MAX];
+        for (int j = 0; j < MULTI_MAX; j++) y[j] = (q8k *) guarded(sizeof(q8k) * 8);
+        for (int N = 2; N <= MULTI_MAX; N++) {
+            for (int i = 0; i < 60000; i++) {
+                int nb = 1 + rnd() % 8; uint8_t * xx = x + (8 - nb) * sz; const q8k * yy[MULTI_MAX]; float out[MULTI_MAX + 1];
+                random_x(xx, t, nb); if (i % 8 == 0) memset(xx + 2, i & 8 ? 0xff : 0, sz - 2);     // largest indexes and scales, or none
+                for (int j = 0; j < N; j++) { q8k * q = y[j] + 8 - nb; random_y(q, nb, (i + j) % 4 == 0); yy[j] = q; }
+                out[N] = 1234.5f; MULTIS[t][N](nb, xx, yy, out); n += N;
+                if (out[N] != 1234.5f) { printf("    %s x%d writes past its output\n", TYPES[t].name, N); bad++; }
+                for (int j = 0; j < N; j++) { float a; engine[t](nb * QK, &a, 0, xx, 0, yy[j], 0, 1);
+                    if (memcmp(&a, &out[j], 4) && bad++ < 5) printf("    DIFFERS (%s x%d, token %d, %d blocks): engine %.9g  ours %.9g\n", TYPES[t].name, N, j, nb, a, out[j]); }
+            }
+            for (int i = 0; i < g.n; i++) {
+                const tensor * T = &g.t[i];
+                if (T->type != (uint32_t) TYPES[t].ggml_type || T->ne[0] % QK || T->ne[0] > 8 * QK) continue;
+                const int nb = T->ne[0] / QK; size_t row = nb * sz, rows = T->ne[1] * T->ne[2];
+                for (int r = 0; r < 300; r++) {
+                    const uint8_t * xx = T->data + rnd() % rows * row; const q8k * yy[MULTI_MAX]; float out[MULTI_MAX];
+                    for (int j = 0; j < N; j++) { random_y(y[j] + 8 - nb, nb, 0); yy[j] = y[j] + 8 - nb; }
+                    MULTIS[t][N](nb, xx, yy, out); real += N;
+                    for (int j = 0; j < N; j++) { float a; engine[t](T->ne[0], &a, 0, xx, 0, yy[j], 0, 1);
+                        if (memcmp(&a, &out[j], 4) && bad++ < 5) printf("    DIFFERS (%s x%d, token %d)\n", T->name, N, j); }
+                }
+            }
+        }
+        printf("%-8s x2 to x8 %s  %ld synthetic and %ld real products, %ld differ\n", TYPES[t].name, bad ? "FAIL" : "ok  ", n, real, bad);
+        failed += bad != 0;
+    }
     return failed;
 }
 
@@ -213,6 +246,39 @@ static void bench(const char * only) {
                 for (int i = 1; i < 9; i++) for (int j = i; j && v[j] < v[j - 1]; j--) { double q = v[j]; v[j] = v[j - 1]; v[j - 1] = q; }
                 med[e] = v[4]; }
             printf("%-8s %-8s %-4s %8.1f %8.1f %8.1f %8.1f %8.1f\n", TYPES[t].name, k < 0 ? "engine" : KERNELS[k].variant, big ? "L2" : "L1", med[0], med[1], med[2], med[3], med[4]);
+        }
+        free(x); free(y);
+    }
+}
+
+static void bench_multi(const char * only) {
+    cpu_set_t c; CPU_ZERO(&c); CPU_SET(2, &c); sched_setaffinity(0, sizeof c, &c);
+    counters_open();
+    enum { NB = 8, ROWS = 16 };
+    printf("16 rows of 2048 weights in L1 against N tokens, per 256-weight block and token (medians of 9)\n%-8s %-7s %8s %8s %8s %8s\n", "", "tokens", "cycles", "instr", "port 0", "port 5");
+    for (int t = 0; t < NTYPES; t++) {
+        if (only && strcmp(only, TYPES[t].name)) continue;
+        const int row = NB * TYPES[t].block;
+        uint8_t * x = aligned_alloc(4096, 1 << 20); q8k * y = aligned_alloc(64, MULTI_MAX * NB * sizeof(q8k) + 64);
+        random_x(x, t, NB * ROWS); random_y(y, MULTI_MAX * NB, 0);
+        vec_dot_t one = NULL;
+        for (int k = 0; k < NKERNELS; k++) if (!strcmp(KERNELS[k].type, TYPES[t].name) && !strcmp(KERNELS[k].variant, "vbmi")) one = KERNELS[k].fn;
+        for (int N = 1; N <= MULTI_MAX; N++) {
+            const q8k * yy[MULTI_MAX]; float out[MULTI_MAX]; volatile float sink; double m[9][NEV];
+            for (int j = 0; j < N; j++) yy[j] = y + j * NB;
+            for (int i = 0; i < 9; i++) {
+                for (int rep = -20; rep < 1000; rep++) {
+                    if (!rep) { ioctl(ev_fd[0], PERF_EVENT_IOC_RESET, PERF_IOC_FLAG_GROUP); ioctl(ev_fd[0], PERF_EVENT_IOC_ENABLE, PERF_IOC_FLAG_GROUP); }
+                    for (int r = 0; r < ROWS; r++) { if (N == 1) one(NB * QK, out, 0, x + r * row, 0, y, 0, 1); else MULTIS[t][N](NB, x + r * row, yy, out); sink = out[0]; }
+                }
+                ioctl(ev_fd[0], PERF_EVENT_IOC_DISABLE, PERF_IOC_FLAG_GROUP); (void) sink;
+                for (int e = 0; e < NEV; e++) { uint64_t v = 0; if (read(ev_fd[e], &v, 8) != 8) v = 0; m[i][e] = (double) v / 1000 / ROWS / NB / N; }
+            }
+            double med[NEV];
+            for (int e = 0; e < NEV; e++) { double v[9]; for (int i = 0; i < 9; i++) v[i] = m[i][e];
+                for (int i = 1; i < 9; i++) for (int j = i; j && v[j] < v[j - 1]; j--) { double q = v[j]; v[j] = v[j - 1]; v[j - 1] = q; }
+                med[e] = v[4]; }
+            printf("%-8s %-7d %8.1f %8.1f %8.1f %8.1f\n", TYPES[t].name, N, med[0], med[1], med[2], med[3]);
         }
         free(x); free(y);
     }
@@ -312,11 +378,12 @@ int main(int argc, char ** argv) {
     load_engine();
     if (!strcmp(cmd, "check")) return check(arg, getenv("MODEL")) != 0;
     if (!strcmp(cmd, "bench")) { bench(arg); return 0; }
+    if (!strcmp(cmd, "multi")) { bench_multi(arg); return 0; }
     if (!strcmp(cmd, "token") && arg) {
         const char * th = "1,2,4,6,8"; int n = 40;
         for (int i = 3; i + 1 < argc; i += 2) { if (!strcmp(argv[i], "-t")) th = argv[i + 1]; if (!strcmp(argv[i], "-n")) n = atoi(argv[i + 1]); }
         token(arg, th, n); return 0;
     }
-    fprintf(stderr, "harness list | check [type] | bench [type] | token MODEL.gguf [-t 1,2,4,6,8] [-n tokens]\n");
+    fprintf(stderr, "harness list | check [type] | bench [type] | multi [type] | token MODEL.gguf [-t 1,2,4,6,8] [-n tokens]\n");
     return 2;
 }

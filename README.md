@@ -71,6 +71,11 @@ Steps of several tokens also got cheap enough to draft from the conversation's o
 edits and 29% behind a 30,000-token thread. llama.cpp decodes partly wrong drafts of this model twice; a small patch
 fixes that. The service runs all three: those edits went from 28.7 to 41.3 and from 24.6 to 37.6 tokens/s ([details](docs/phase24-assembly-kernels.md), [harness](tools/asm/)).
 
+Phase 25 added kernels that take 2 to 8 tokens at once, for drafts and prompts: bit-identical, a drafted step 91 to 78
+ms, code edits 4% faster. Reading prompts with the experts on the CPU turned out to beat copying them to the GPU, 216
+against 137 tokens/s, and 243 with the new kernels. Not in the service yet
+([details](docs/phase25-several-tokens-at-once.md)).
+
 **What's left to do**, written as tasks another agent can pick up: [docs/next-work.md](docs/next-work.md).
 
 **To repeat the Inkling setup** (packages, model checksums, build, every setting and why):

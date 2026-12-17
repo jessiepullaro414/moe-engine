@@ -2,6 +2,7 @@
 // Block (136 bytes): fp16 d; uint16 scales_h; uint8 scales_l[4]; uint8 qs[128] (per 32 weights: 16 low nibbles,
 // then 16 high ones). A nibble picks one of 16 signed weights; nibbles 0-7 are the negative ones.
 #include "common.inc"
+#include "multi.inc"
 
     .section .rodata
     .p2align 6
@@ -11,6 +12,35 @@ abs_weight:  .rept 4
 nib_shift64: .quad 0,0,4,4,0,0,4,4
 lo_shift:    .long 0,4,8,12,16,20,24,28
 hi_shift:    .long 12,14,16,18,20,22,24,26  // scales_h is the upper half of the block's first dword
+scale_q0:    .rept 16
+             .short 0
+             .endr
+             .rept 16
+             .short 2
+             .endr
+scale_q1:    .rept 16
+             .short 4
+             .endr
+             .rept 16
+             .short 6
+             .endr
+scale_q2:    .rept 16
+             .short 8
+             .endr
+             .rept 16
+             .short 10
+             .endr
+scale_q3:    .rept 16
+             .short 12
+             .endr
+             .rept 16
+             .short 14
+             .endr
+fifteen:     .long 15
+x30:         .long 0x30
+thirty_two:  .long 32
+eight:       .byte 8
+    .p2align 5
 dup_word:    .rept 2
              .byte 0,1,0,1,4,5,4,5,8,9,8,9,12,13,12,13
              .endr
@@ -78,4 +108,78 @@ KERNEL iq4_xs, vbmi
     vmovss  [rsi], xmm0
     vzeroupper
     ret
+
+// ---- several tokens ----
+// Weights up to 127 leave no room for the packing of the 3-bit kernels: 8 uops on port 0 a token and block.
+.macro XS_WEIGHTS q, w, k
+    vbroadcasti32x4 zmm0, [rsi + 8 + 32*\q]
+    vbroadcasti64x2 zmm0 {k6}, [rsi + 24 + 32*\q]
+    vpsrlvq zmm0, zmm0, zmm17
+    vptestnmb \k, zmm0, zmm18
+    vpermb  \w, zmm0, zmm16
+.endm
+.macro DOT4 out, y, q, w, k, s
+    vmovdqu8 zmm0, [\y + rax + Y_QS + 64*\q]
+    vpsubb  zmm0 {\k}, zmm26, zmm0
+    vpmaddubsw zmm0, \w, zmm0
+    vpdpwssd \out, zmm0, \s
+.endm
+.macro DOTS4 out, y
+    vpxord  \out, \out, \out
+    DOT4    \out, \y, 0, zmm4, k2, zmm27
+    DOT4    \out, \y, 1, zmm5, k3, zmm28
+    DOT4    \out, \y, 2, zmm6, k4, zmm29
+    DOT4    \out, \y, 3, zmm7, k5, zmm31
+.endm
+.macro MULTI_XS n
+MULTI_BEGIN iq4_xs, \n
+    MULTI_PROLOGUE \n
+    vmovdqa64 zmm16, [rip + abs_weight]
+    vmovdqa64 zmm17, [rip + nib_shift64]
+    vpbroadcastb zmm18, byte ptr [rip + eight]
+    vmovdqa64 ymm19, [rip + lo_shift]
+    vmovdqa64 ymm20, [rip + hi_shift]
+    vpbroadcastd ymm21, dword ptr [rip + fifteen]
+    vpbroadcastd ymm22, dword ptr [rip + x30]
+    vpbroadcastd ymm23, dword ptr [rip + thirty_two]
+    vmovdqa64 zmm24, [rip + scale_q0]
+    vmovdqa64 zmm11, [rip + scale_q1]
+    vmovdqa64 zmm12, [rip + scale_q2]
+    vmovdqa64 zmm9, [rip + scale_q3]
+    mov     edx, 0xf0                       // the pointers are loaded, rdx is free
+    kmovd   k6, edx
+    test    edi, edi
+    jz      2f
+    .p2align 5
+1:
+    XS_WEIGHTS 0, zmm4, k2
+    XS_WEIGHTS 1, zmm5, k3
+    XS_WEIGHTS 2, zmm6, k4
+    XS_WEIGHTS 3, zmm7, k5
+    vpbroadcastd ymm0, dword ptr [rsi + 4]
+    vpbroadcastd ymm1, dword ptr [rsi]
+    vpsrlvd ymm0, ymm0, ymm19
+    vpsrlvd ymm1, ymm1, ymm20
+    vpandd  ymm0, ymm0, ymm21
+    vpandd  ymm1, ymm1, ymm22
+    vpord   ymm0, ymm0, ymm1
+    vpsubd  ymm0, ymm0, ymm23               // six-bit scale - 32, int32
+    vpermw  zmm27, zmm24, zmm0              // both int16 halves: scale 2q in the lower eight lanes, 2q + 1 above
+    vpermw  zmm28, zmm11, zmm0
+    vpermw  zmm29, zmm12, zmm0
+    vpermw  zmm31, zmm9, zmm0
+    vpbroadcastw ymm10, word ptr [rsi]
+    vcvtph2ps zmm10, ymm10
+    ALL_TOKENS \n, DOTS4
+    add     rsi, 136
+    add     rax, Y_SIZE
+    dec     edi
+    jnz     1b
+2:
+    MULTI_EPILOGUE \n
+.endm
+    .irp n, 2, 3, 4, 5, 6, 7, 8
+    MULTI_XS \n
+    .endr
+
     .section .note.GNU-stack,"",@progbits

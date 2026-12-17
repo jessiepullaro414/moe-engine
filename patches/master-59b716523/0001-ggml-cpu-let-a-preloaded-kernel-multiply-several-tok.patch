@@ -1,0 +1,69 @@
+From 59d1b96df0da3755938d22b5b0a43b15143dc8a0 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Wed, 16 Dec 2026 19:49:20 -0500
+Subject: [PATCH] ggml-cpu : let a preloaded kernel multiply several tokens at
+ once in MUL_MAT_ID
+
+The tokens of a batch that picked the same expert are multiplied with its rows one at a time below the
+batch floor of the tiled path (8), and each time the row is decoded again. Offer every tile of 16 rows and
+the tokens that share it to ggml_vec_dot_tile, a weak symbol: NULL, and nothing changes, unless a library
+that defines it is loaded first. It returns false for what it does not handle.
+---
+ ggml/src/ggml-cpu/ggml-cpu.c | 33 +++++++++++++++++++++++++++++++++
+ 1 file changed, 33 insertions(+)
+
+diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
+index 56943f0..3bb0d19 100644
+--- a/ggml/src/ggml-cpu/ggml-cpu.c
++++ b/ggml/src/ggml-cpu/ggml-cpu.c
+@@ -1572,6 +1572,15 @@ struct mmid_row_mapping {
+     int32_t i2;
+ };
+ 
++// A kernel for a tile of nx rows of weights and the ny tokens that were routed to the same expert, so that the rows are
++// decoded once and not once per token. Not part of ggml: it is there when a library that defines it is loaded first
++// (LD_PRELOAD) and NULL otherwise. Returns false for what it does not handle.
++#if defined(__GNUC__) && defined(__linux__)
++#define GGML_VEC_DOT_TILE
++extern __attribute__((weak, visibility("default"))) bool ggml_vec_dot_tile(
++        int type, int n, const void * x, size_t bx, int nx, const void * const * y, int ny, float * const * dst);
++#endif
++
+ static void ggml_compute_forward_mul_mat_id_one_chunk(
+     struct ggml_tensor * dst,
+     const struct ggml_tensor * src0,
+@@ -1601,7 +1610,31 @@ static void ggml_compute_forward_mul_mat_id_one_chunk(
+     float tmp[16];
+ 
+     for (int64_t iir1 = ir1_start; iir1 < ir1_end; iir1 += blck_1) {
++#ifdef GGML_VEC_DOT_TILE
++        const void * tile_y  [16];
++        float      * tile_dst[16];
++        const int    tile_ny = ggml_vec_dot_tile ? (int) MIN(blck_1, ir1_end - iir1) : 0;
++        for (int j = 0; j < tile_ny; ++j) {
++            const struct mmid_row_mapping m = MMID_MATRIX_ROW(cur_a, iir1 + j);
++            const int64_t i11 = m.i1 % ne11;
++            tile_y  [j] = (const char *) wdata + (src1_cont || src1->type != vec_dot_type
++                    ? (i11      + m.i2*ne11)*row_size
++                    : (i11*nb11 + m.i2*nb12));
++            tile_dst[j] = (float *) ((char *) dst->data + (m.i1*nb1 + m.i2*nb2));
++        }
++#endif
+         for (int64_t iir0 = ir0_start; iir0 < ir0_end; iir0 += blck_0) {
++#ifdef GGML_VEC_DOT_TILE
++            if (tile_ny) {
++                float * dst_cur[16];
++                for (int j = 0; j < tile_ny; ++j) {
++                    dst_cur[j] = tile_dst[j] + iir0;
++                }
++                if (ggml_vec_dot_tile(type, ne00, src0_cur + iir0*nb01, nb01, (int) (MIN(iir0 + blck_0, ir0_end) - iir0), tile_y, tile_ny, dst_cur)) {
++                    continue;
++                }
++            }
++#endif
+             for (int64_t ir1 = iir1; ir1 < iir1 + blck_1 && ir1 < ir1_end; ++ir1) {
+                 const int64_t _i12 = ir1; // logical row index for this expert
+ 
+-- 
+2.53.0
+

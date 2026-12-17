@@ -7,6 +7,7 @@
 #   bash build-master.sh plain                       -> ~/src-master/plain/build/bin/llama-server
 #   bash build-master.sh m3 copies anchor readahead  -> ~/src-master/m3/build/bin/llama-server
 #   bash build-master.sh m4 copies anchor readahead rollback   the same with undone drafts not decoded twice (phase 24)
+#   bash build-master.sh m5 copies anchor readahead rollback tiles   and the kernels for several tokens (phase 25)
 # ROOT=dir to build somewhere else (default ~/src-master). JOBS (default 8; CUDA units take ~1 GB each).
 set -euo pipefail
 COMMIT=59b716523f1ba73be12a9f0f51eb4c072b7fa523   # full hash: git fetch wants one
@@ -15,7 +16,8 @@ name=$1; shift
 declare -A P=( [copies]=0001-ggml-backend-give-each-split-its-own-copy-of-an-offl.patch
                [anchor]=0001-server-keep-the-context-checkpoint-at-the-first-user.patch
                [readahead]=0001-ggml-backend-read-ahead-the-host-weights-that-the-ne.patch
-               [rollback]=0001-common-roll-back-drafts-from-ngram-simple-instead-of.patch )
+               [rollback]=0001-common-roll-back-drafts-from-ngram-simple-instead-of.patch
+               [tiles]=0001-ggml-cpu-let-a-preloaded-kernel-multiply-several-tok.patch )
 mkdir -p "$ROOT" && cd "$ROOT"
 if [ ! -d base/.git ]; then   # one shared object store; each tree is a worktree of it
   mkdir base && git -C base init -q && git -C base remote add origin https://github.com/ggml-org/llama.cpp.git
