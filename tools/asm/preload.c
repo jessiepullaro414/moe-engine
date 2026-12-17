@@ -5,6 +5,8 @@
 //   ASM_KERNELS=none                        loaded, but the engine's own kernels run (the control arm)
 // A llama.cpp with our patch expert-tiles also hands over tiles of 16 rows and several tokens, for the kernels that
 // take 2 to 8 tokens at once. Without the patch nothing calls ggml_vec_dot_tile and all else works as before.
+// With our patch tile-unpack, llama.cpp's own 16 x 16 tiles (8 or more tokens) get their weights from our decoders.
+//   ASM_UNPACK=0                            refuse that (the control arm)
 //   ASM_MULTI=0                             refuse the tiles (the control arm)
 //   ASM_HIST=1                              count how many tokens share an expert; printed at exit
 #define _GNU_SOURCE
@@ -84,5 +86,23 @@ bool ggml_vec_dot_tile(int type, int n, const void * x, size_t bx, int nx, const
         }
         j += c;
     }
+    return true;
+}
+
+// One tile's weights for ggml-cpu/tiled. False: not done, do it yourself.
+__attribute__((visibility("default")))
+bool ggml_tile_unpack(int type, const void * x, size_t bx, int n_rows, int num_k, uint8_t * q, int32_t * scales, float * d) {
+    static atomic_int state;        // 0 not decided, 1 on, 2 off
+    int on = atomic_load_explicit(&state, memory_order_relaxed);
+    if (__builtin_expect(!on, 0)) {
+        const char * unpack = getenv("ASM_UNPACK");
+        on = cpu_ok() && !(unpack && !atoi(unpack)) && !getenv("ASM_KERNELS") ? 1 : 2;
+        int none = 0;
+        if (atomic_compare_exchange_strong(&state, &none, on)) fprintf(stderr, "asm kernels: unpacking for the tiles: %s\n", on == 1 ? "on" : "off");
+    }
+    if (on != 1) return false;
+    int t = 0; while (t < NTYPES && TYPES[t].ggml_type != type) t++;
+    if (t == NTYPES) return false;
+    unpack_tile(t, x, bx, n_rows, num_k, q, scales, d);
     return true;
 }

@@ -76,6 +76,10 @@ ms, code edits 4% faster. Reading prompts with the experts on the CPU turned out
 against 137 tokens/s, and 243 with the new kernels; the
 service does both since the same day ([details](docs/phase25-several-tokens-at-once.md)).
 
+Phase 26 replaced the C code that unpacks the weights for llama.cpp's 16 x 16 tiles with the same decoders: 28 cycles a
+block instead of 156, the same bytes, and prompts at 279 instead of 251 tokens/s. A third of the CPU time of a prompt
+is cores waiting. Not in the service yet ([details](docs/phase26-unpacking-for-the-tiles.md)).
+
 **What's left to do**, written as tasks another agent can pick up: [docs/next-work.md](docs/next-work.md).
 
 **To repeat the Inkling setup** (packages, model checksums, build, every setting and why):

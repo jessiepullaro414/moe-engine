@@ -36,6 +36,19 @@ static const multi_t MULTIS[NTYPES][MULTI_MAX + 1] = { MULTI(iq3_xxs), MULTI(iq3
 #undef MULTI
 #undef M1
 
+// one block of each of n rows, for llama.cpp's tiles (kernels/unpack.inc): 256 bytes of weight + 128, 8 scales, 1 float
+typedef struct { const void * x; size_t bx; uint8_t * q; size_t sq; int32_t * scales; size_t ss; float * d; } unpack_args;
+void vu_iq3_xxs(int, const unpack_args *); void vu_iq3_s(int, const unpack_args *); void vu_iq4_xs(int, const unpack_args *);
+static void (* const UNPACKS[NTYPES])(int, const unpack_args *) = { vu_iq3_xxs, vu_iq3_s, vu_iq4_xs };                    // as TYPES
+// num_k blocks of each of n_rows rows, in the layout of llama.cpp's struct tiled_tile_src0
+static inline void unpack_tile(int t, const void * x, size_t bx, int n_rows, int num_k, uint8_t * q, int32_t * scales, float * d) {
+    for (int s = 0; s < num_k && n_rows > 0; s++) {
+        const unpack_args a = { (const char *) x + s * TYPES[t].block, bx, q + s * QK, (size_t) num_k * QK,
+                                scales + s * 8, (size_t) num_k * 32, d + s * 16 };
+        UNPACKS[t](n_rows, &a);
+    }
+}
+
 static inline int cpu_ok(void) {
     __builtin_cpu_init();
     return __builtin_cpu_supports("avx512bw") && __builtin_cpu_supports("avx512vl") && __builtin_cpu_supports("avx512vbmi") &&

@@ -3,11 +3,15 @@
 // then 16 high ones). A nibble picks one of 16 signed weights; nibbles 0-7 are the negative ones.
 #include "common.inc"
 #include "multi.inc"
+#include "unpack.inc"
 
     .section .rodata
     .p2align 6
 abs_weight:  .rept 4
              .byte 127,104,83,65,49,35,22,10,1,13,25,38,53,69,89,113
+             .endr
+plus_128:    .rept 4                         // the signed weights + 128
+             .byte 1,24,45,63,79,93,106,118,129,141,153,166,181,197,217,241
              .endr
 nib_shift64: .quad 0,0,4,4,0,0,4,4
 lo_shift:    .long 0,4,8,12,16,20,24,28
@@ -131,17 +135,30 @@ KERNEL iq4_xs, vbmi
     DOT4    \out, \y, 2, zmm6, k4, zmm29
     DOT4    \out, \y, 3, zmm7, k5, zmm31
 .endm
+.macro XS_SCALE_CONSTANTS
+    vmovdqa64 ymm19, [rip + lo_shift]
+    vmovdqa64 ymm20, [rip + hi_shift]
+    vpbroadcastd ymm21, dword ptr [rip + fifteen]
+    vpbroadcastd ymm22, dword ptr [rip + x30]
+    vpbroadcastd ymm23, dword ptr [rip + thirty_two]
+.endm
+.macro XS_SCALES
+    vpbroadcastd ymm0, dword ptr [rsi + 4]
+    vpbroadcastd ymm1, dword ptr [rsi]
+    vpsrlvd ymm0, ymm0, ymm19
+    vpsrlvd ymm1, ymm1, ymm20
+    vpandd  ymm0, ymm0, ymm21
+    vpandd  ymm1, ymm1, ymm22
+    vpord   ymm0, ymm0, ymm1
+    vpsubd  ymm0, ymm0, ymm23               // six-bit scale - 32, int32
+.endm
 .macro MULTI_XS n
 MULTI_BEGIN iq4_xs, \n
     MULTI_PROLOGUE \n
     vmovdqa64 zmm16, [rip + abs_weight]
     vmovdqa64 zmm17, [rip + nib_shift64]
     vpbroadcastb zmm18, byte ptr [rip + eight]
-    vmovdqa64 ymm19, [rip + lo_shift]
-    vmovdqa64 ymm20, [rip + hi_shift]
-    vpbroadcastd ymm21, dword ptr [rip + fifteen]
-    vpbroadcastd ymm22, dword ptr [rip + x30]
-    vpbroadcastd ymm23, dword ptr [rip + thirty_two]
+    XS_SCALE_CONSTANTS
     vmovdqa64 zmm24, [rip + scale_q0]
     vmovdqa64 zmm11, [rip + scale_q1]
     vmovdqa64 zmm12, [rip + scale_q2]
@@ -156,14 +173,7 @@ MULTI_BEGIN iq4_xs, \n
     XS_WEIGHTS 1, zmm5, k3
     XS_WEIGHTS 2, zmm6, k4
     XS_WEIGHTS 3, zmm7, k5
-    vpbroadcastd ymm0, dword ptr [rsi + 4]
-    vpbroadcastd ymm1, dword ptr [rsi]
-    vpsrlvd ymm0, ymm0, ymm19
-    vpsrlvd ymm1, ymm1, ymm20
-    vpandd  ymm0, ymm0, ymm21
-    vpandd  ymm1, ymm1, ymm22
-    vpord   ymm0, ymm0, ymm1
-    vpsubd  ymm0, ymm0, ymm23               // six-bit scale - 32, int32
+    XS_SCALES
     vpermw  zmm27, zmm24, zmm0              // both int16 halves: scale 2q in the lower eight lanes, 2q + 1 above
     vpermw  zmm28, zmm11, zmm0
     vpermw  zmm29, zmm12, zmm0
@@ -181,5 +191,30 @@ MULTI_BEGIN iq4_xs, \n
     .irp n, 2, 3, 4, 5, 6, 7, 8
     MULTI_XS \n
     .endr
+
+// ---- rows for the tiles ----
+.macro XS_UNPACK64 q
+    vbroadcasti32x4 zmm0, [rsi + 8 + 32*\q]
+    vbroadcasti64x2 zmm0 {k6}, [rsi + 24 + 32*\q]
+    vpsrlvq zmm0, zmm0, zmm17
+    vpermb  zmm0, zmm0, zmm16
+    vmovdqu64 [rcx + 64*\q], zmm0
+.endm
+UNPACK_BEGIN iq4_xs
+    vmovdqa64 zmm16, [rip + plus_128]
+    vmovdqa64 zmm17, [rip + nib_shift64]
+    XS_SCALE_CONSTANTS
+    mov     eax, 0xf0
+    kmovd   k6, eax
+    .p2align 5
+1:
+    XS_UNPACK64 0
+    XS_UNPACK64 1
+    XS_UNPACK64 2
+    XS_UNPACK64 3
+    XS_SCALES
+    vmovdqu [r9], ymm0
+    UNPACK_NEXT
+    UNPACK_END
 
     .section .note.GNU-stack,"",@progbits

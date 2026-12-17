@@ -4,6 +4,7 @@
 //                                     with MODEL=file.gguf, on real rows
 //   harness bench [type]              one core, data in L1 and in L2: cycles, instructions, port 0 and 5 uops
 //   harness multi [type]              one core: a row against 1 to 8 tokens, cycles per token
+//   harness unpack [type]             one core: a block of weights into a tile of llama.cpp's, its C code against ours
 //   harness token MODEL.gguf [-t 1,2,4,6,8] [-n tokens]
 //                                     the expert products of generated tokens, from the real file, as ggml threads them
 #define _GNU_SOURCE
@@ -45,6 +46,24 @@ static void load_engine(void) {
         generic[t] = (vec_dot_t) dlsym(h, g);
         if (!engine[t] || !generic[t]) { fprintf(stderr, "no %s in %s\n", TYPES[t].symbol, path); exit(1); }
     }
+}
+
+// llama.cpp's tile code, from libreftiles.so beside the harness (ref_tiles.cpp)
+static size_t tile_size, tile_q, tile_scales, tile_d, tile_rows, tile_group;
+static void (*ref_unpack)(int type, const void * x, size_t bx, int n_rows, int num_k, void * tile);
+static void (*ref_correction)(int n_rows, int num_k, void * tile);
+static void load_tiles(void) {
+    char path[1024]; ssize_t n = readlink("/proc/self/exe", path, sizeof path - 32); path[n > 0 ? n : 0] = 0;
+    char * end = strrchr(path, '/'); strcpy(end ? end + 1 : path, "libreftiles.so");
+    void * h = dlopen(path, RTLD_LAZY | RTLD_LOCAL);
+    if (!h) { fprintf(stderr, "%s\n", dlerror()); exit(1); }
+    size_t l[6]; ((void (*)(size_t *)) dlsym(h, "ref_layout"))(l);
+    tile_size = l[0]; tile_q = l[1]; tile_scales = l[2]; tile_d = l[3]; tile_rows = l[4]; tile_group = l[5];
+    ref_unpack = (void (*)(int, const void *, size_t, int, int, void *)) dlsym(h, "ref_unpack");
+    ref_correction = (void (*)(int, int, void *)) dlsym(h, "ref_correction");
+}
+static void our_unpack(int t, const void * x, size_t bx, int n_rows, int num_k, uint8_t * tile) {
+    unpack_tile(t, x, bx, n_rows, num_k, tile + tile_q, (int32_t *) (tile + tile_scales), (float *) (tile + tile_d));
 }
 
 static uint64_t rng = 0x9e3779b97f4a7c15ull;
@@ -200,6 +219,41 @@ static int check(const char * only, const char * model) {
         printf("%-8s x2 to x8 %s  %ld synthetic and %ld real products, %ld differ\n", TYPES[t].name, bad ? "FAIL" : "ok  ", n, real, bad);
         failed += bad != 0;
     }
+    // the unpacking for the tiles: the whole tile against llama.cpp's, also the parts neither should touch
+    load_tiles();
+    uint8_t * ta = aligned_alloc(64, tile_size), * tb = aligned_alloc(64, tile_size);
+    for (int t = 0; t < NTYPES; t++) {
+        if (only && strcmp(only, TYPES[t].name)) continue;
+        const int sz = TYPES[t].block; long bad = 0, n = 0, real = 0;
+        enum { SPAN = 24 };                                  // rows are up to 24 blocks apart
+        uint8_t * x = guarded((size_t) sz * SPAN * 64);      // the last row's last block ends at an unmapped page
+        memset(ta, 0xa5, tile_size); memset(tb, 0xa5, tile_size);
+        #define TILE(x_, bx_, rows_, k_, what) do { \
+            const uint8_t * from = (x_); \
+            ref_unpack(TYPES[t].ggml_type, from, bx_, rows_, k_, ta); our_unpack(t, from, bx_, rows_, k_, tb); \
+            if (memcmp(ta, tb, tile_size)) { if (bad++ < 5) printf("    DIFFERS (%s, %s, %d rows x %d blocks)\n", TYPES[t].name, what, rows_, k_); memcpy(tb, ta, tile_size); } } while (0)
+        for (int pos = 2; pos < sz; pos++) for (int v = 0; v < 256; v++) {
+            uint8_t * xx = x + (size_t) sz * (SPAN * 64 - 1);
+            random_x(xx, t, 1); xx[pos] = v; TILE(xx, sz, 1, 1, "one byte swept"); n++;
+        }
+        for (int i = 0; i < 20000; i++) {
+            int k = i % 3 ? 1 : 1 + rnd() % 15, rows = 1 + rnd() % (k > 1 ? 16 : 64), apart = k + rnd() % (SPAN + 1 - k);
+            uint8_t * xx = x + (size_t) sz * (SPAN * 64 - ((rows - 1) * apart + k));
+            random_x(xx, t, (rows - 1) * apart + k); if (i % 64 == 0) memset(xx + 2, i & 64 ? 0xff : 0, sz - 2);
+            TILE(xx, (size_t) apart * sz, rows, k, "random"); n += rows * k;
+        }
+        for (int i = 0; i < g.n; i++) {
+            const tensor * T = &g.t[i];
+            if (T->type != (uint32_t) TYPES[t].ggml_type || T->ne[0] % QK) continue;
+            const int nb = T->ne[0] / QK; size_t row = (size_t) nb * sz, rows = T->ne[1] * T->ne[2];
+            for (int r = 0; r < 60; r++) {
+                int k = r % 2 ? 1 : nb < 15 ? nb : 15, nr = k > 1 ? 16 : 64; if ((size_t) nr > rows) continue;
+                TILE(T->data + rnd() % (rows - nr + 1) * row + (k == 1 ? rnd() % nb * sz : 0), row, nr, k, T->name); real += nr * k;
+            }
+        }
+        printf("%-8s tiles    %s  %ld synthetic and %ld real blocks, %ld tiles differ\n", TYPES[t].name, bad ? "FAIL" : "ok  ", n, real, bad);
+        failed += bad != 0;
+    }
     return failed;
 }
 
@@ -281,6 +335,43 @@ static void bench_multi(const char * only) {
             printf("%-8s %-7d %8.1f %8.1f %8.1f %8.1f\n", TYPES[t].name, N, med[0], med[1], med[2], med[3]);
         }
         free(x); free(y);
+    }
+}
+
+static void bench_unpack(const char * only) {
+    cpu_set_t c; CPU_ZERO(&c); CPU_SET(2, &c); sched_setaffinity(0, sizeof c, &c);
+    counters_open(); load_tiles();
+    enum { NB = 8 };
+    printf("one block of 256 weights into a tile; rows of 2048 weights, the data in L2 (medians of 9)\n%-8s %-10s %-22s %8s %8s %8s %8s\n", "", "tile", "", "cycles", "instr", "port 0", "port 5");
+    uint8_t * tile = aligned_alloc(64, tile_size); memset(tile, 0, tile_size);
+    for (int t = 0; t < NTYPES; t++) {
+        if (only && strcmp(only, TYPES[t].name)) continue;
+        const size_t row = (size_t) NB * TYPES[t].block;
+        uint8_t * x = aligned_alloc(4096, 1 << 20); random_x(x, t, NB * 512);
+        for (int narrow = 0; narrow < 2; narrow++) for (int arm = 0; arm < 3; arm++) {
+            if (arm == 1 && t == 2) continue;            // IQ4_XS has no correction
+            const int k = narrow ? 2 : 1, nr = narrow ? 16 : 64; double m[9][NEV];
+            for (int i = 0; i < 9; i++) {
+                for (int rep = -2; rep < 60; rep++) {
+                    if (!rep) { ioctl(ev_fd[0], PERF_EVENT_IOC_RESET, PERF_IOC_FLAG_GROUP); ioctl(ev_fd[0], PERF_EVENT_IOC_ENABLE, PERF_IOC_FLAG_GROUP); }
+                    for (int b = 0; b < NB; b += k) for (int r = 0; r < 512; r += nr) {   // as the server does: a column of blocks at a time
+                        const uint8_t * xx = x + r * row + b * TYPES[t].block;
+                        if (arm == 0) ref_unpack(TYPES[t].ggml_type, xx, row, nr, k, tile);
+                        else if (arm == 1) ref_correction(nr, k, tile);
+                        else our_unpack(t, xx, row, nr, k, tile);
+                    }
+                }
+                ioctl(ev_fd[0], PERF_EVENT_IOC_DISABLE, PERF_IOC_FLAG_GROUP);
+                for (int e = 0; e < NEV; e++) { uint64_t v = 0; if (read(ev_fd[e], &v, 8) != 8) v = 0; m[i][e] = (double) v / 60 / 512 / NB; }
+            }
+            double med[NEV];
+            for (int e = 0; e < NEV; e++) { double v[9]; for (int i = 0; i < 9; i++) v[i] = m[i][e];
+                for (int i = 1; i < 9; i++) for (int j = i; j && v[j] < v[j - 1]; j--) { double q = v[j]; v[j] = v[j - 1]; v[j - 1] = q; }
+                med[e] = v[4]; }
+            static const char * name[3] = { "llama.cpp's C", "  + its correction", "ours" };
+            printf("%-8s %-10s %-22s %8.1f %8.1f %8.1f %8.1f\n", TYPES[t].name, narrow ? "16 x 2" : "64 x 1", name[arm], med[0], med[1], med[2], med[3]);
+        }
+        free(x);
     }
 }
 
@@ -379,11 +470,12 @@ int main(int argc, char ** argv) {
     if (!strcmp(cmd, "check")) return check(arg, getenv("MODEL")) != 0;
     if (!strcmp(cmd, "bench")) { bench(arg); return 0; }
     if (!strcmp(cmd, "multi")) { bench_multi(arg); return 0; }
+    if (!strcmp(cmd, "unpack")) { bench_unpack(arg); return 0; }
     if (!strcmp(cmd, "token") && arg) {
         const char * th = "1,2,4,6,8"; int n = 40;
         for (int i = 3; i + 1 < argc; i += 2) { if (!strcmp(argv[i], "-t")) th = argv[i + 1]; if (!strcmp(argv[i], "-n")) n = atoi(argv[i + 1]); }
         token(arg, th, n); return 0;
     }
-    fprintf(stderr, "harness list | check [type] | bench [type] | multi [type] | token MODEL.gguf [-t 1,2,4,6,8] [-n tokens]\n");
+    fprintf(stderr, "harness list | check [type] | bench [type] | multi [type] | unpack [type] | token MODEL.gguf [-t 1,2,4,6,8] [-n tokens]\n");
     return 2;
 }

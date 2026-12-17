@@ -1,0 +1,87 @@
+From 98c2ce3923192413426c41cb5bf811a42be600de Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Wed, 16 Dec 2026 23:50:09 -0500
+Subject: [PATCH] ggml-cpu : let a preloaded decoder unpack the weights of a
+ tile, and skip a correction nothing reads
+
+The tiles of ggml-cpu/tiled unpack IQ3_XXS, IQ3_S and IQ4_XS weights with AVX2 code. Offer each tile to
+ggml_tile_unpack first, a weak symbol: NULL, and nothing changes, unless a library that defines it is loaded
+first. It returns false for what it does not handle.
+
+tiled_repack_src0 sums the weights again for a correction that only the AVX2 multiply reads. Where the VNNI
+multiply is compiled in it is never read, so do not compute it.
+---
+ ggml/src/ggml-cpu/tiled/tiled-kernel.cpp |  5 +++--
+ ggml/src/ggml-cpu/tiled/tiled.cpp        | 17 +++++++++++++++++
+ 2 files changed, 20 insertions(+), 2 deletions(-)
+
+diff --git a/ggml/src/ggml-cpu/tiled/tiled-kernel.cpp b/ggml/src/ggml-cpu/tiled/tiled-kernel.cpp
+index 5819ac0..f3c9b73 100644
+--- a/ggml/src/ggml-cpu/tiled/tiled-kernel.cpp
++++ b/ggml/src/ggml-cpu/tiled/tiled-kernel.cpp
+@@ -682,10 +682,11 @@ static int32_t tiled_byte_sum_16(const uint8_t * p) {
+ // act-bias: precompute the per-weight-row correction corr = 128*sum_s scales[s]*w_bsum[s] where
+ // w_bsum[s] = sum of the debiased weight bytes in subblock s. Stored in mins[r][0] (unused for
+ // HAS_MIN = false, which is exactly the act-bias case). Reused across all act bands and weight groups.
+-// No-op off AVX2 (the act-bias MAC is AVX2-only) and when corr is false (iq4_xs / BIAS = 0).
++// No-op off AVX2 (the act-bias MAC is AVX2-only; the VNNI kernel takes precedence and never reads the correction)
++// and when corr is false (iq4_xs / BIAS = 0).
+ template <int SUBBLK>
+ void tiled_repack_src0(tiled_tile_src0 * tile, int n_rows, int num_k, int BIAS, bool corr) {
+-#if defined(__AVX2__)
++#if defined(__AVX2__) && !(defined(__AVX512VNNI__) && defined(__AVX512VL__) && defined(__AVX512DQ__))
+     if (!corr) {
+         return;
+     }
+diff --git a/ggml/src/ggml-cpu/tiled/tiled.cpp b/ggml/src/ggml-cpu/tiled/tiled.cpp
+index 15a1793..dcedd54 100644
+--- a/ggml/src/ggml-cpu/tiled/tiled.cpp
++++ b/ggml/src/ggml-cpu/tiled/tiled.cpp
+@@ -17,6 +17,20 @@
+ 
+ #define UNUSED GGML_UNUSED
+ 
++// Unpacks one tile's weights as the tiled_unpack_src0 below do: num_k blocks of each of n_rows rows that lie bx bytes
++// apart. Not part of ggml: it is there when a library that defines it is loaded first (LD_PRELOAD) and NULL
++// otherwise. Returns false for what it does not handle.
++#if defined(__GNUC__) && defined(__linux__)
++extern "C" __attribute__((weak, visibility("default"))) bool ggml_tile_unpack(
++        int type, const void * x, size_t bx, int n_rows, int num_k, uint8_t * q, int32_t * scales, float * d);
++#define TILED_UNPACK_HOOK(type) \
++    if (ggml_tile_unpack && ggml_tile_unpack(type, rows, row_stride * sizeof(*rows), n_rows, num_k, tile->q, tile->scales, tile->d)) { \
++        return; \
++    }
++#else
++#define TILED_UNPACK_HOOK(type)
++#endif
++
+ // unpack routines for various quant types src0
+ static void tiled_unpack_src0(const block_q4_K * rows, int64_t row_stride, int n_rows, tiled_tile_src0 * tile, int num_k) {
+     GGML_ASSERT(n_rows <= TILED_TILE_ROWS);
+@@ -237,6 +251,7 @@ static void tiled_unpack_src0(const block_q2_K * rows, int64_t row_stride, int n
+ // folded into the table up front so the expansion is a plain lookup
+ static void tiled_unpack_src0(const block_iq4_xs * rows, int64_t row_stride, int n_rows, tiled_tile_src0 * tile, int num_k) {
+     GGML_ASSERT(n_rows <= TILED_TILE_ROWS);
++    TILED_UNPACK_HOOK(GGML_TYPE_IQ4_XS)
+     constexpr int NB = 8; // 32-wide subblocks
+ 
+     static const uint8_t lut[16] = {
+@@ -382,6 +397,7 @@ static void tiled_unpack_src0(const block_iq2_s * rows, int64_t row_stride, int
+ // codes stored as (value + 128), matching BIAS = 128
+ static void tiled_unpack_src0(const block_iq3_xxs * rows, int64_t row_stride, int n_rows, tiled_tile_src0 * tile, int num_k) {
+     GGML_ASSERT(n_rows <= TILED_TILE_ROWS);
++    TILED_UNPACK_HOOK(GGML_TYPE_IQ3_XXS)
+     constexpr int NB = 8; // 32-wide subblocks
+ 
+     const int qk_stride = num_k * TILED_TILE_K;
+@@ -417,6 +433,7 @@ static void tiled_unpack_src0(const block_iq3_xxs * rows, int64_t row_stride, in
+ // codes stored as (value + 128), matching BIAS = 128
+ static void tiled_unpack_src0(const block_iq3_s * rows, int64_t row_stride, int n_rows, tiled_tile_src0 * tile, int num_k) {
+     GGML_ASSERT(n_rows <= TILED_TILE_ROWS);
++    TILED_UNPACK_HOOK(GGML_TYPE_IQ3_S)
+     constexpr int NB = 8; // 32-wide subblocks
+ 
+     const int qk_stride = num_k * TILED_TILE_K;
+-- 
+2.53.0
+

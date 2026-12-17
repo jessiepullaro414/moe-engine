@@ -137,4 +137,5 @@ which is its limit. Generating is no cooler: 57 W and 91 C in the same log. The 
 ## Next
 
 llama.cpp's tiles unpack the 3-bit formats with plain C. In a profile of the CPU route, while it read a prompt, that
-unpacking and repacking took about 18% of the cycles. The decoder of these kernels could do it.
+unpacking and repacking took about 18% of the cycles. The decoder of these kernels could do it:
+[phase 26](phase26-unpacking-for-the-tiles.md).

@@ -5,6 +5,7 @@
 #include "common.inc"
 #include "iq3.inc"
 #include "multi.inc"
+#include "unpack.inc"
 
     .section .rodata
 #include "tables.inc"
@@ -131,10 +132,8 @@ KERNEL iq3_xxs, gather
     vzeroupper
     ret
 
-// ---- several tokens ----
-.macro MULTI_XXS n
-MULTI_BEGIN iq3_xxs, \n
-    MULTI_PROLOGUE \n
+// ---- several tokens, and rows for the tiles ----
+.macro XXS_TABLES
     vmovdqa64 zmm16, [rip + iq3xxs_a]
     vmovdqa64 zmm17, [rip + iq3xxs_a + 64]
     vmovdqa64 zmm18, [rip + iq3xxs_a + 128]
@@ -149,11 +148,9 @@ MULTI_BEGIN iq3_xxs, \n
     vmovdqa64 zmm28, [rip + even_signs]
     vmovdqa64 zmm29, [rip + even_signs + 64]
     vmovdqa64 zmm31, [rip + idx_order]
-    kmovq   k6, [rip + high_words]
-    test    edi, edi
-    jz      2f
-    .p2align 5
-1:
+.endm
+// block at rsi -> zmm4-7 = weights without sign, k2-k5 = signs, ymm0 = the eight scales, int32
+.macro XXS_DECODE
     vpermd  zmm0, zmm31, [rsi + 2]
     vpmovb2m k1, zmm0
     vmovdqa64 zmm1, zmm0
@@ -177,6 +174,17 @@ MULTI_BEGIN iq3_xxs, \n
     kmovq   k3, [rsp - 56]
     kmovq   k4, [rsp - 48]
     kmovq   k5, [rsp - 40]
+.endm
+.macro MULTI_XXS n
+MULTI_BEGIN iq3_xxs, \n
+    MULTI_PROLOGUE \n
+    XXS_TABLES
+    kmovq   k6, [rip + high_words]
+    test    edi, edi
+    jz      2f
+    .p2align 5
+1:
+    XXS_DECODE
     PAIR_SCALES
     BLOCK_SCALE
     ALL_TOKENS \n, DOTS3
@@ -190,5 +198,15 @@ MULTI_BEGIN iq3_xxs, \n
     .irp n, 2, 3, 4, 5, 6, 7, 8
     MULTI_XXS \n
     .endr
+
+UNPACK_BEGIN iq3_xxs
+    XXS_TABLES
+    .p2align 5
+1:
+    XXS_DECODE
+    vmovdqu [r9], ymm0
+    STORE_SIGNED
+    UNPACK_NEXT quarter
+    UNPACK_END
 
     .section .note.GNU-stack,"",@progbits
