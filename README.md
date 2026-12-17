@@ -80,6 +80,10 @@ Phase 26 replaced the C code that unpacks the weights for llama.cpp's 16 x 16 ti
 block instead of 156, the same bytes, and prompts at 279 instead of 251 tokens/s. A third of the CPU time of a prompt
 is cores waiting. In the service since 2026-12-17, where a 74,854-token thread is read in 4.7 minutes instead of 5.3 ([details](docs/phase26-unpacking-for-the-tiles.md)).
 
+Phase 27 stops the server from writing a tool call when the request says `tool_choice` none, which Zed's compaction does
+and which had cost 2 of 20 test summaries. The two failing seeds give a summary now, the other 18 replies stay the same
+bytes. Not in the service yet ([details](docs/phase27-no-tools.md)).
+
 **What's left to do**, written as tasks another agent can pick up: [docs/next-work.md](docs/next-work.md).
 
 **To repeat the Inkling setup** (packages, model checksums, build, every setting and why):

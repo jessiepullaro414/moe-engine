@@ -70,6 +70,7 @@ request sends the tools along with `tool_choice` none, and an editor would keep 
 It isn't the build. Two of twenty seeds do it, and with those two `m5` gives the same reply word for word, with the older
 library and with none at all (llama.cpp's own C). Over all 26 different replies to this thread it was 3. The test
 thread asks for a bug that isn't in its files, which may tempt the model to keep searching; a real thread may do it less.
+[Phase 27](phase27-no-tools.md) has a fix.
 
 ## What is left: waiting
 
@@ -87,5 +88,5 @@ GPU computes; how much is uneven work between the threads wasn't separated.
 
 ## Not measured
 
-- How often a compaction in the editor ends in a tool call, and a way to stop it.
+- How often a compaction in the editor ends in a tool call.
 - Other CPUs with VNNI.

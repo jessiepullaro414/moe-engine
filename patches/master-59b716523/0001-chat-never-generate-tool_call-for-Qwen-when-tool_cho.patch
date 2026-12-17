@@ -1,0 +1,123 @@
+From 588b759082a8a2b0f48a593a57bc1a79dadfa6d7 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Thu, 17 Dec 2026 12:44:02 -0500
+Subject: [PATCH] chat : never generate <tool_call> for Qwen when tool_choice
+ is none
+
+With tool_choice none the tools stay in the prompt, so the cached prefix
+still matches, but nothing kept the model from writing a call. It ended up
+in the content as text, e.g. instead of the summary an editor asked for.
+
+A chat format can now name tokens that must not be generated. Markers of
+several tokens are skipped.
+---
+ common/chat.cpp                | 14 ++++++++++++++
+ common/chat.h                  |  2 ++
+ common/parsers/qwen3-coder.cpp |  5 +++++
+ tests/test-chat.cpp            | 15 +++++++++++++++
+ 4 files changed, 36 insertions(+)
+
+diff --git a/common/chat.cpp b/common/chat.cpp
+index c29948e..8c8f60d 100644
+--- a/common/chat.cpp
++++ b/common/chat.cpp
+@@ -18,6 +18,7 @@
+ #include "peg-parser.h"
+ 
+ #include <algorithm>
++#include <cmath>
+ #include <cstdio>
+ #include <cstdlib>
+ #include <ctime>
+@@ -2042,6 +2043,16 @@ common_chat_session::common_chat_session(const common_chat_templates *        tm
+         preserved_tokens = std::move(resolved.preserved_tokens);
+         grammar_triggers = std::move(resolved.grammar_triggers);
+ 
++        for (const auto & text : applied.suppressed_tokens) {
++            // a marker of several tokens cannot be suppressed without suppressing ordinary text
++            const auto ids = common_tokenize(vocab, text, /* add_special= */ false, /* parse_special= */ true);
++            if (ids.size() == 1) {
++                suppressed_tokens.push_back(ids[0]);
++            } else {
++                LOG_DBG("%s: '%s' is %zu tokens, not suppressed\n", __func__, text.c_str(), ids.size());
++            }
++        }
++
+         delimiters.tokenize(vocab);
+     } else {
+         grammar_triggers = std::move(applied.grammar_triggers);
+@@ -2067,6 +2078,9 @@ void common_chat_session::apply_sampling(common_params_sampling & sampling) cons
+     sampling.generation_prompt = generation_prompt_text;
+     sampling.preserved_tokens.insert(preserved_tokens.begin(), preserved_tokens.end());
+     sampling.grammar_triggers.insert(sampling.grammar_triggers.end(), grammar_triggers.begin(), grammar_triggers.end());
++    for (const auto token : suppressed_tokens) {
++        sampling.logit_bias.push_back({ token, -INFINITY });
++    }
+ }
+ 
+ const common_chat_msg & common_chat_session::feed(const common_chat_input & chunk) {
+diff --git a/common/chat.h b/common/chat.h
+index c5c9c62..1c0a6fd 100644
+--- a/common/chat.h
++++ b/common/chat.h
+@@ -345,6 +345,7 @@ struct common_chat_params {
+     std::vector<common_grammar_trigger> grammar_triggers;
+     std::vector<std::string>            preserved_tokens;
+     std::vector<std::string>            additional_stops;
++    std::vector<std::string>            suppressed_tokens;   // never generated, e.g., "<tool_call>" with tool_choice none
+     common_peg_arena                    parser;
+     common_chat_msg_delimiters          message_delimiters;
+ };
+@@ -474,6 +475,7 @@ class common_chat_session {
+     std::vector<common_grammar_trigger> grammar_triggers;
+     std::set<llama_token>               preserved_tokens;
+     std::vector<std::string>            stops;
++    std::vector<llama_token>            suppressed_tokens;
+     std::string                         generation_prompt_text;
+     std::string                         thinking_start;
+     std::vector<std::string>            thinking_ends;
+diff --git a/common/parsers/qwen3-coder.cpp b/common/parsers/qwen3-coder.cpp
+index 3256660..99691ea 100644
+--- a/common/parsers/qwen3-coder.cpp
++++ b/common/parsers/qwen3-coder.cpp
+@@ -61,6 +61,11 @@ common_chat_params common_chat_params_init_qwen3_coder(const common_chat_templat
+     auto extract_reasoning   = inputs.reasoning_format != COMMON_REASONING_FORMAT_NONE;
+     auto include_grammar     = has_response_format || (has_tools && inputs.tool_choice != COMMON_CHAT_TOOL_CHOICE_NONE);
+ 
++    if (has_tools && inputs.tool_choice == COMMON_CHAT_TOOL_CHOICE_NONE) {
++        // The tools stay in the prompt, so the model may still start a call, which would end up in the content
++        data.suppressed_tokens = { "<tool_call>" };
++    }
++
+     if (inputs.has_continuation()) {
+         const auto & msg = inputs.continue_msg;
+ 
+diff --git a/tests/test-chat.cpp b/tests/test-chat.cpp
+index fcd9bde..d5e2162 100644
+--- a/tests/test-chat.cpp
++++ b/tests/test-chat.cpp
+@@ -9685,6 +9685,21 @@ static void test_qwen4_chat_session() {
+     inputs.tools            = { special_function_tool };
+     inputs.reasoning_format = COMMON_REASONING_FORMAT_AUTO;
+ 
++    {
++        // with tool_choice none the tools stay in the prompt, and the token that starts a call is suppressed
++        auto none        = inputs;
++        none.tool_choice = COMMON_CHAT_TOOL_CHOICE_NONE;
++        const auto applied_auto = common_chat_templates_apply(tmpls.get(), inputs);
++        const auto applied_none = common_chat_templates_apply(tmpls.get(), none);
++        assert_equals(applied_auto.prompt.str(), applied_none.prompt.str());
++        assert_equals(true, applied_auto.suppressed_tokens.empty());
++        assert_equals(json(std::vector<std::string>{ "<tool_call>" }).dump(), json(applied_none.suppressed_tokens).dump());
++
++        // no tools, nothing to suppress
++        none.tools = {};
++        assert_equals(true, common_chat_templates_apply(tmpls.get(), none).suppressed_tokens.empty());
++    }
++
+     {
+         common_chat_session session(tmpls.get(), nullptr, inputs);
+         assert_equals(std::string("<|im_start|>assistant\n<think>"), session.generation_prompt());
+-- 
+2.53.0
+
