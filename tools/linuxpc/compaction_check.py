@@ -3,12 +3,13 @@ TARGET tokens (a system prompt, tool definitions, and turns whose tool results a
 sends Zed 1.30's compaction request: the same thread and tools, tool_choice "none", no token limit, and
 Zed's compaction prompt as the last user message. Zed keeps only the reply's text as the summary, so the
 check passes when text comes back, the reply ends normally and the whole request stays inside the context.
+A reply that is a tool call written out as text is no summary and fails. SEED=n in the environment fixes the sampling.
 
 python3 compaction_check.py PORT SOURCE TARGET_TOKENS [OUT.md]
 
 Zed's prompt is from crates/agent_settings/src/prompts/compaction_prompt.txt at Zed 1.30.2 (610ea4b).
 """
-import json, sys, time, urllib.request
+import json, os, sys, time, urllib.request
 
 port, src, target = int(sys.argv[1]), sys.argv[2], int(sys.argv[3])
 out = sys.argv[4] if len(sys.argv) > 4 else None
@@ -67,6 +68,8 @@ print("thread: %d tool results, %d tokens with the compaction prompt" % (i, n_in
 
 body = {"messages": msgs, "tools": TOOLS, "tool_choice": "none", "stream": True,
         "stream_options": {"include_usage": True}}
+if os.environ.get("SEED"):
+    body["seed"] = int(os.environ["SEED"])
 req = urllib.request.Request(base + "/v1/chat/completions", json.dumps(body).encode(), {"Content-Type": "application/json"})
 t0 = time.time()
 content, reasoning, finish, usage, timings = "", "", None, None, None
@@ -93,6 +96,9 @@ if timings:
         (u.get("prompt_tokens") or 0) + (u.get("completion_tokens") or 0)))
 if out:
     open(out, "w", encoding="utf-8").write(content)
-ok = bool(content.strip()) and finish == "stop"
+wrote_call = "<tool_call>" in content or "<function=" in content
+if wrote_call:
+    print("the reply has a tool call written out as text")
+ok = bool(content.strip()) and finish == "stop" and not wrote_call
 print("PASS" if ok else "FAIL")
 sys.exit(0 if ok else 1)

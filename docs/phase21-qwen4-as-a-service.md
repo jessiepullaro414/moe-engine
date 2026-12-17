@@ -158,7 +158,8 @@ sends Zed's own compaction request (the thread with its tools, `tool_choice` non
 prompt last) for a 53k-token agent thread made of 12 file reads. Measured, once: the 52,974 tokens read at
 217 t/s, then 1,033 tokens of reply at 21.0 t/s (470 characters of reasoning, a 3,611-character summary),
 294 s in all, peak VRAM 3,751 MiB. The summary was a usable handoff (it noticed that the files it was given
-did not match the task).
+did not match the task). Later, with a 74,854-token thread, 3 of 26 replies were a tool call written out as text instead
+of a summary ([phase 26](phase26-unpacking-for-the-tiles.md#a-summary-that-is-a-tool-call)).
 
 On the new settings the two-file check of `toolcall_check.py` passed in 6 of 7 runs (the other two checks
 passed in the one run where we printed them). In the seventh, the model read both files correctly and then

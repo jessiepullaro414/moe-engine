@@ -78,7 +78,7 @@ service does both since the same day ([details](docs/phase25-several-tokens-at-o
 
 Phase 26 replaced the C code that unpacks the weights for llama.cpp's 16 x 16 tiles with the same decoders: 28 cycles a
 block instead of 156, the same bytes, and prompts at 279 instead of 251 tokens/s. A third of the CPU time of a prompt
-is cores waiting. Not in the service yet ([details](docs/phase26-unpacking-for-the-tiles.md)).
+is cores waiting. In the service since 2026-12-17, where a 74,854-token thread is read in 4.7 minutes instead of 5.3 ([details](docs/phase26-unpacking-for-the-tiles.md)).
 
 **What's left to do**, written as tasks another agent can pick up: [docs/next-work.md](docs/next-work.md).
 

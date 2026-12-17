@@ -3,7 +3,7 @@
 2026-12-16 and 17, the 4 GB laptop and Qwen4-35B-A3B UD-Q2_K_XL as in [phase 25](phase25-several-tokens-at-once.md), prompts
 read with the experts on the CPU. When 8 or more tokens of a batch share an expert, llama.cpp multiplies in tiles of
 16 x 16 (`ggml-cpu/tiled`), after unpacking the weights to bytes. Our decoders now do that unpacking. A prompt is read at
-279 tokens/s instead of 251, with the same text and the same probabilities. It isn't in the service yet.
+279 tokens/s instead of 251, with the same text and the same probabilities. The service runs it since 2026-12-17.
 
 ## Two costs
 
@@ -36,12 +36,40 @@ sign mask and a wrong scale put in on purpose, about 50,000 tiles of each type d
 
 | | Tokens/s | Mean |
 |---|---:|---:|
-| Before (build `m5`, what the service runs) | 251.0, 252.9, 248.9 | 250.9 |
+| Before (build `m5`) | 251.0, 252.9, 248.9 | 250.9 |
 | New build, llama.cpp's unpacking, no correction | 249.8, 239.0 | 244.4 |
 | New build, our unpacking | 267.1, 286.0, 283.2 | 278.8 |
 
 The text and the probabilities of the next tokens are identical in all eight runs. Leaving out the correction alone
 shows no gain here, although the profile had 4% for it; two runs that differ by 4% can't show that.
+
+## In the service
+
+Build `m6` and the new library, the same flags, checked on the running service:
+
+| | `m5` | `m6` |
+|---|---:|---:|
+| A thread of 74,854 tokens, read from nothing | 235, 235, 227 tokens/s | 266, 264 tokens/s |
+| The same, until the first word | 5.3 min | 4.7 min |
+| Code edits through tool calls that came out right | 8 of 8 | 8 of 8 |
+| Their speed, short thread / behind 30,000 tokens | 40 to 45 / 36 to 41 tokens/s | 40 to 45 / 36 to 41 tokens/s |
+| Peak VRAM | 3,623 MiB | 3,623 MiB |
+| Package while reading the thread, mean / peak | 87 / 99 C | 86 / 100 C |
+
+A slot saved by `m5` loads in `m6`, and after a restart 4 tokens of the thread were read anew.
+
+The thread was also read by both builds with the same seed and the slot saved after the reply: the two files, 1.36 GB each,
+are the same bytes. So are the replies of ten seeds.
+
+## A summary that is a tool call
+
+One of the three summaries in that check was no summary: the model wrote two tool calls out as text. Zed's compaction
+request sends the tools along with `tool_choice` none, and an editor would keep that text as the summary.
+`compaction_check.py` had passed it, because it only asked for some text. It fails such a reply now, and takes a seed.
+
+It isn't the build. Two of twenty seeds do it, and with those two `m5` gives the same reply word for word, with the older
+library and with none at all (llama.cpp's own C). Over all 26 different replies to this thread it was 3. The test
+thread asks for a bug that isn't in its files, which may tempt the model to keep searching; a real thread may do it less.
 
 ## What is left: waiting
 
@@ -59,5 +87,5 @@ GPU computes; how much is uneven work between the threads wasn't separated.
 
 ## Not measured
 
-- Longer prompts, edits and heat with this build. The output can't differ, the speed there can.
+- How often a compaction in the editor ends in a tool call, and a way to stop it.
 - Other CPUs with VNNI.

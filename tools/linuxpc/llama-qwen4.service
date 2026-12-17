@@ -1,6 +1,6 @@
 # /etc/systemd/system/llama-qwen4.service
-# Qwen4-35B-A3B UD-Q2_K_XL served by llama.cpp master with five of our patches
-# (tools/linuxpc/build-master.sh m5 copies anchor readahead rollback tiles) on the target laptop, on the same port as
+# Qwen4-35B-A3B UD-Q2_K_XL served by llama.cpp master with six of our patches
+# (tools/linuxpc/build-master.sh m6 copies anchor readahead rollback tiles unpack) on the target laptop, on the same port as
 # llama-inkling.service. Plain master runs it as fast; the anchor patch is why this build: it keeps the
 # context checkpoint at the end of an agent's instructions and tools, so a new thread starts in under a
 # second instead of re-reading them (docs/phase21-qwen4-as-a-service.md). The two do not fit in memory together:
@@ -22,6 +22,8 @@
 # 2026-12-16, later: build m5 and the library that takes 2 to 8 tokens at once, and --no-op-offload, which reads
 # prompts with the experts on the CPU instead of copying them to the GPU: ~240 t/s instead of ~137 on a
 # 14,000-token prompt (docs/phase25-several-tokens-at-once.md). All 8 cores are busy while a prompt is read.
+# 2026-12-17: build m6 and the library that also unpacks the weights for llama.cpp's 16 x 16 tiles: ~279 t/s
+# instead of ~251 on the same prompts, same output (docs/phase26-unpacking-for-the-tiles.md).
 #   sudo cp llama-qwen4.service /etc/systemd/system/ && sudo systemctl daemon-reload
 #   sudo systemctl start llama-qwen4        (tools/linuxpc/llm-switch.sh qwen4)
 [Unit]
@@ -32,7 +34,7 @@ Conflicts=llama-inkling.service
 
 [Service]
 User=base
-ExecStart=/usr/bin/env LD_PRELOAD=/home/base/.local/lib/libasmkernels.so /home/base/src-master/m5/build/bin/llama-server \
+ExecStart=/usr/bin/env LD_PRELOAD=/home/base/.local/lib/libasmkernels.so /home/base/src-master/m6/build/bin/llama-server \
   -m /home/base/models/qwen4-35b-a3b/Qwen4-35B-A3B-UD-Q2_K_XL-00001-of-00002.gguf --alias qwen4-35b-a3b \
   --host 0.0.0.0 --port 8080 -ngl 99 -fa on -c 81920 -np 1 -b 2048 -ub 256 \
   -ctk q8_0 -ctv q8_0 --cache-ram 0 -ctxcp 3 --load-mode mmap --lazy-mode on \
