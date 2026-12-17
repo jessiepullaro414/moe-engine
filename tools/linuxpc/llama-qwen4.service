@@ -1,6 +1,6 @@
 # /etc/systemd/system/llama-qwen4.service
-# Qwen4-35B-A3B UD-Q2_K_XL served by llama.cpp master with four of our patches
-# (tools/linuxpc/build-master.sh m4 copies anchor readahead rollback) on the target laptop, on the same port as
+# Qwen4-35B-A3B UD-Q2_K_XL served by llama.cpp master with five of our patches
+# (tools/linuxpc/build-master.sh m5 copies anchor readahead rollback tiles) on the target laptop, on the same port as
 # llama-inkling.service. Plain master runs it as fast; the anchor patch is why this build: it keeps the
 # context checkpoint at the end of an agent's instructions and tools, so a new thread starts in under a
 # second instead of re-reading them (docs/phase21-qwen4-as-a-service.md). The two do not fit in memory together:
@@ -19,6 +19,9 @@
 # (docs/phase24-assembly-kernels.md). The rollback patch (build m4) keeps llama.cpp from decoding partly wrong drafts
 # twice: 41 t/s instead of 37 on short edits. A slot saved by m3 does not load in m4, or the other way round. size-m must be at least size-n or nothing is ever drafted. Without the library file
 # the server still starts, with llama.cpp's own kernels.
+# 2026-12-16, later: build m5 and the library that takes 2 to 8 tokens at once, and --no-op-offload, which reads
+# prompts with the experts on the CPU instead of copying them to the GPU: ~240 t/s instead of ~137 on a
+# 14,000-token prompt (docs/phase25-several-tokens-at-once.md). All 8 cores are busy while a prompt is read.
 #   sudo cp llama-qwen4.service /etc/systemd/system/ && sudo systemctl daemon-reload
 #   sudo systemctl start llama-qwen4        (tools/linuxpc/llm-switch.sh qwen4)
 [Unit]
@@ -29,13 +32,13 @@ Conflicts=llama-inkling.service
 
 [Service]
 User=base
-ExecStart=/usr/bin/env LD_PRELOAD=/home/base/.local/lib/libasmkernels.so /home/base/src-master/m4/build/bin/llama-server \
+ExecStart=/usr/bin/env LD_PRELOAD=/home/base/.local/lib/libasmkernels.so /home/base/src-master/m5/build/bin/llama-server \
   -m /home/base/models/qwen4-35b-a3b/Qwen4-35B-A3B-UD-Q2_K_XL-00001-of-00002.gguf --alias qwen4-35b-a3b \
   --host 0.0.0.0 --port 8080 -ngl 99 -fa on -c 81920 -np 1 -b 2048 -ub 256 \
   -ctk q8_0 -ctv q8_0 --cache-ram 0 -ctxcp 3 --load-mode mmap --lazy-mode on \
   --slot-save-path /home/base/.local/share/llama-qwen4/slots/ \
   --spec-type ngram-simple --spec-ngram-simple-size-n 8 --spec-ngram-simple-size-m 8 \
-  -ot per_layer_token_embd=CPU -cmoe
+  -ot per_layer_token_embd=CPU -cmoe --no-op-offload
 # keep the slot (conversation cache and checkpoints) across restarts and switches
 ExecStartPost=/home/base/moe-bench/llama-inkling-slot.sh restore /home/base/.local/share/llama-qwen4/slots
 ExecStop=/home/base/moe-bench/llama-inkling-slot.sh save /home/base/.local/share/llama-qwen4/slots

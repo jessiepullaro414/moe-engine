@@ -5,7 +5,8 @@ brought single-token steps to the limit of the RAM. What was left is steps of se
 assembly kernels decode a block of weights once and multiply it with 2 to 8 tokens. A step with an 8-token draft goes
 from 91 to 78 ms, code edits get 4% faster with the same text to the letter. The larger gain was already there:
 reading prompts with the experts on the CPU (`--no-op-offload`) instead of copying them to the GPU goes at 216
-tokens/s against 137, and at 243 with the new kernels. The service doesn't run any of this yet.
+tokens/s against 137, and at 243 with the new kernels. The service runs both since the
+same day ([below](#in-the-service)).
 
 ## Why
 
@@ -108,11 +109,28 @@ against the way generated tokens are computed (CPU, one at a time, llama.cpp's k
 
 Both are at the level of the control.
 
+## In the service
+
+Build `m5`, the new library and `--no-op-offload`, checked on the running service:
+
+| | Before | After |
+|---|---:|---:|
+| A thread of about 74,000 tokens, read from nothing | 134 tokens/s | 235 tokens/s |
+| The same, until the first word | 9.2 min | 5.3 min |
+| Peak VRAM | 3,631 MiB | 3,623 MiB |
+
+The two threads are different texts of 74,031 and 74,854 tokens. All 8 edits through tool calls came out right (40 to 45
+tokens/s in a short thread, 36 to 41 behind 30,000 tokens). After a restart the thread was restored and 4 tokens were read
+anew. Writing a summary behind 76,000 tokens, where nothing can be drafted, runs at 16 to 20 tokens/s, with the old
+setup at 17 to 21 (two starts of each, the first run after a start is the slow one). A slot saved by `m4` loads in
+`m5` and the other way round.
+
+Reading a prompt takes the processor about 55 to 59 W, with the package at 86 to 88 C on average and peaks of 99 to 100 C,
+which is its limit. Generating is no cooler: 57 W and 91 C in the same log. The clock stayed at 3.4 to 3.5 GHz.
+
 ## Not measured
 
-- Heat, noise and power. The CPU route keeps all 8 cores busy for as long as a prompt lasts. The package was at 83 C
-  between runs, with both routes.
-- Prompts longer than 30,000 tokens on the CPU route.
+- Noise, and the old setup's heat and power in the same way.
 - Draft lengths again. With cheaper steps a longer draft may pay now.
 - Inkling: its format has no kernel here.
 
