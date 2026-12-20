@@ -3,7 +3,7 @@
 2026-12-17, the 4 GB laptop and Qwen4-35B-A3B UD-Q2_K_XL as in [phase 26](phase26-unpacking-for-the-tiles.md). When a
 thread gets too long, Zed asks the model for a summary of it, with the tools still in the request and `tool_choice` set
 to none. Sometimes the model answered with tool calls written out as text, and an editor would keep that as the summary.
-A small patch to the server stops it. It isn't in the service yet.
+A small patch to the server stops it. In the service since 2026-12-20.
 
 ## Why it happens
 
@@ -38,6 +38,21 @@ summary.
   on the token from the request doesn't lift it.
 - **Edits.** 8 of 8 right, at the speeds of phase 26.
 - **llama.cpp's tests** for chat formats pass, with a new one for this.
+
+## In the service
+
+2026-12-20: `llama-qwen4.service` runs build m7. Only the path of the binary changed; a slot saved by m6 loads in m7,
+so the thread saved at the stop was back after the start. Since 2026-12-18 the service also loads the model's vision
+projector (`--mmproj`, kept in host RAM), which the test above ran without. Checked on the running service:
+
+- Seeds 15, 16 and 1 on the 74,854-token thread: three summaries, the same bytes as in the test above. Read from
+  nothing at 252 and 262 tokens/s.
+- `none_auto.py`: ten times none with no call, ten times auto with one, nothing bad.
+- 8 of 8 edits and the question right: 39.2 to 44.4 tokens/s short, 33.7 to 40.3 behind 30,000 tokens, 32.0 for the
+  question.
+- No restart by systemd, no out-of-memory line in the log.
+
+The way back is the unit as it was, kept beside it as `llama-qwen4.service.bak-before-notools-20261220`.
 
 ## What it can't do
 

@@ -82,7 +82,7 @@ is cores waiting. In the service since 2026-12-17, where a 74,854-token thread i
 
 Phase 27 stops the server from writing a tool call when the request says `tool_choice` none, which Zed's compaction does
 and which had cost 2 of 20 test summaries. The two failing seeds give a summary now, the other 18 replies stay the same
-bytes. Not in the service yet ([details](docs/phase27-no-tools.md)).
+bytes. In the service since 2026-12-20 ([details](docs/phase27-no-tools.md)).
 
 **What's left to do**, written as tasks another agent can pick up: [docs/next-work.md](docs/next-work.md).
 
